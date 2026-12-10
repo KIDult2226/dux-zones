@@ -78,10 +78,10 @@ Item {
 
         mask: root.shown ? null : emptyRegion
 
-        Keys.onEscapePressed: root.cancelled()
-
         Rectangle {
             anchors.fill: parent
+            focus: root.shown
+            Keys.onEscapePressed: root.cancelled()
             color: Qt.rgba(0, 0, 0, 0.28)
             opacity: root.shown ? 1 : 0
             Behavior on opacity {
