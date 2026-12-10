@@ -1,0 +1,20 @@
+{
+  "Dux Zones": {
+    "Dux Zones": "Dux 分屏"
+  },
+  "Snap to zone": {
+    "Snap to zone": "吸附到分屏"
+  },
+  "Drag a titlebar to a zone": {
+    "Drag a titlebar to a zone": "拖动标题栏到分屏"
+  },
+  "Release to snap": {
+    "Release to snap": "松开以吸附"
+  },
+  "Apply layout": {
+    "Apply layout": "应用布局"
+  },
+  "No focused niri workspace": {
+    "No focused niri workspace": "当前没有聚焦的 niri 工作区"
+  }
+}

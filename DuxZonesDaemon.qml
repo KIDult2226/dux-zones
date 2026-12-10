@@ -1,0 +1,253 @@
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import Quickshell
+import qs.Services
+import qs.Modules.Plugins
+import "DuxZonesEngine.js" as Engine
+
+// Background half of Dux Zones.
+//
+// This plugin is a `composite` daemon: DMS instantiates it whether or not a
+// bar pill is configured, so the SSD snap button and the interactive-move drop
+// overlay keep working with a bare bar. There is deliberately no input-device
+// reading here; everything comes from the compositor's own events.
+PluginComponent {
+    id: root
+
+    readonly property var log: Log.scoped("duxZones")
+
+    readonly property string mode: pluginData.mode !== undefined ? pluginData.mode : "top-trigger"
+    readonly property int topBandPx: pluginData.topBandPx !== undefined ? Number(pluginData.topBandPx) : 90
+    readonly property int showDelayMs: pluginData.showDelayMs !== undefined ? Number(pluginData.showDelayMs) : 0
+    readonly property real overlayAlpha: {
+        const raw = pluginData.overlayAlpha;
+        if (raw === undefined)
+            return 0.16;
+        const value = Number(raw);
+        return value > 1 ? value / 100 : value;
+    }
+
+    readonly property var config: ({
+        customLayouts: pluginData.customLayouts || [],
+        landscapeLayoutId: pluginData.landscapeLayoutId || "main-stack",
+        portraitLayoutId: pluginData.portraitLayoutId || "portrait-split",
+        landscapePresets: pluginData.landscapePresets || [],
+        portraitPresets: pluginData.portraitPresets || [],
+        displayLayouts: root.displayLayouts()
+    })
+
+    // Per-output drag state and overlay visuals, kept in one place so the
+    // Repeater delegates stay dumb.
+    property var dragStates: ({})
+    property string pickerScreen: ""
+    property var pickerAnchor: ({ x: 0, y: 0, w: 0, h: 0 })
+    property int pickerWindowId: -1
+    property bool pickerShown: false
+
+    readonly property bool niriAvailable: CompositorService.isNiri && NiriService.socketPath !== ""
+
+    // Per-display layouts come from `displayLayout_<name>` settings written by the
+    // settings page; an explicit map is also accepted.
+    function displayLayouts() {
+        const map = Object.assign({}, pluginData.displayLayouts || {});
+        const prefix = "displayLayout_";
+        for (const key in pluginData) {
+            if (key.indexOf(prefix) === 0 && pluginData[key])
+                map[key.slice(prefix.length)] = pluginData[key];
+        }
+        return map;
+    }
+
+    function screenByName(name) {
+        const screens = Quickshell.screens;
+        for (let i = 0; i < screens.length; i++) {
+            if (screens[i].name === name)
+                return screens[i];
+        }
+        return null;
+    }
+
+    function portraitFor(name) {
+        const screen = screenByName(name);
+        return screen ? screen.height > screen.width : false;
+    }
+
+    function layoutFor(name) {
+        return Engine.layoutForOutput(root.config, name, root.portraitFor(name));
+    }
+
+    function windowsForWorkspace(workspaceId) {
+        if (workspaceId === undefined || workspaceId === null)
+            return [];
+        return (NiriService.windows || []).filter(window => window.workspace_id === workspaceId);
+    }
+
+    function workspaceIdForWindow(windowId) {
+        const windows = NiriService.windows || [];
+        for (let i = 0; i < windows.length; i++) {
+            if (windows[i].id === windowId)
+                return windows[i].workspace_id;
+        }
+        return null;
+    }
+
+    function activeWorkspaceForOutput(name) {
+        const workspaces = NiriService.allWorkspaces || [];
+        for (let i = 0; i < workspaces.length; i++) {
+            if (workspaces[i].output === name && workspaces[i].is_active)
+                return workspaces[i].id;
+        }
+        return null;
+    }
+
+    function execute(plan) {
+        if (!plan || !plan.actions || plan.actions.length === 0) {
+            if (plan && plan.error)
+                root.log.warn("plan rejected:", plan.error);
+            return;
+        }
+        Quickshell.execDetached(["bash", "-c", Engine.buildScript(plan)]);
+        root.log.info("applied", plan.actions.length, "niri actions");
+    }
+
+    function snap(windowId, output, layout, zone) {
+        const workspaceId = root.workspaceIdForWindow(windowId) ?? root.activeWorkspaceForOutput(output);
+        const windows = root.windowsForWorkspace(workspaceId);
+        const plan = Engine.planSnapToZone(windows, windowId, layout, zone);
+        root.execute(plan);
+    }
+
+    // ------------------------------------------------------------------
+    // Snap picker (SSD ⊞ button)
+    // ------------------------------------------------------------------
+
+    function openPicker(payload) {
+        const output = String(payload.output || "");
+        if (!output)
+            return;
+        root.pickerScreen = output;
+        root.pickerAnchor = {
+            x: Number(payload.anchor_x) || 0,
+            y: Number(payload.anchor_y) || 0,
+            w: Number(payload.anchor_w) || 0,
+            h: Number(payload.anchor_h) || 0
+        };
+        root.pickerWindowId = payload.window_id;
+        root.pickerShown = true;
+    }
+
+    function closePicker() {
+        root.pickerShown = false;
+        root.pickerWindowId = -1;
+    }
+
+    function pickZone(layout, zone) {
+        if (root.pickerWindowId >= 0)
+            root.snap(root.pickerWindowId, root.pickerScreen, layout, zone);
+        root.closePicker();
+    }
+
+    // ------------------------------------------------------------------
+    // Interactive move → drop zones
+    // ------------------------------------------------------------------
+
+    function stateFor(output) {
+        return root.dragStates[output] || { shown: false, zones: [], activeZone: null, layoutName: "" };
+    }
+
+    function publish(output, state, layout, zones, activeZone) {
+        const next = Object.assign({}, root.dragStates);
+        next[output] = {
+            shown: state.visible,
+            zones: zones,
+            activeZone: activeZone,
+            layoutName: layout ? layout.name : ""
+        };
+        root.dragStates = next;
+    }
+
+    function handleMove(payload) {
+        const output = String(payload.output || "");
+        if (!output || !root.niriAvailable)
+            return;
+
+        const screen = root.screenByName(output);
+        const layout = root.layoutFor(output);
+        const zones = Engine.zoneRects(layout, { gap: 0.012 });
+        const phase = String(payload.phase || "update");
+
+        let state = root.dragStates[output] && root.dragStates[output].engine;
+        if (!state || phase === "begin") {
+            state = Engine.newDragState({
+                mode: root.mode,
+                topBandPx: root.topBandPx,
+                showDelayMs: root.showDelayMs
+            });
+        }
+
+        Engine.updateDrag(state, {
+            x: Number(payload.x) || 0,
+            y: Number(payload.y) || 0,
+            areaW: screen ? screen.width : 0,
+            areaH: screen ? screen.height : 0,
+            zones: zones,
+            time: Date.now()
+        });
+
+        const store = Object.assign({}, root.dragStates);
+        store[output] = Object.assign({}, store[output], { engine: state });
+        root.dragStates = store;
+        root.publish(output, state, layout, zones, state.zone);
+
+        if (phase === "end") {
+            const zone = Engine.endDrag(state);
+            if (zone)
+                root.snap(payload.window_id, output, layout, zone);
+            root.publish(output, state, layout, zones, null);
+        }
+    }
+
+    Connections {
+        target: NiriService
+
+        function onSsdZonePickerRequested(payload) {
+            root.openPicker(payload);
+        }
+
+        function onInteractiveMove(payload) {
+            root.handleMove(payload);
+        }
+    }
+
+    Repeater {
+        model: Quickshell.screens
+
+        delegate: Item {
+            id: screenHost
+
+            required property var modelData
+            readonly property string screenName: modelData.name
+            readonly property var overlayState: root.stateFor(screenName)
+
+            SnapPickerPopout {
+                targetScreen: screenHost.modelData
+                config: root.config
+                portrait: root.portraitFor(screenHost.screenName)
+                anchor: root.pickerAnchor
+                shown: root.pickerShown && root.pickerScreen === screenHost.screenName
+                onChosen: (layout, zone) => root.pickZone(layout, zone)
+                onCancelled: root.closePicker()
+            }
+
+            DragZonesOverlay {
+                targetScreen: screenHost.modelData
+                shown: screenHost.overlayState.shown
+                zones: screenHost.overlayState.zones
+                activeZone: screenHost.overlayState.activeZone
+                layoutName: screenHost.overlayState.layoutName
+                surfaceAlpha: root.overlayAlpha
+            }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://github.com/AvengeMedia/DankMaterialShell/raw/refs/heads/master/PLUGINS/plugin-schema.json",
+  "id": "duxZones",
+  "name": "Dux Zones",
+  "description": "Snap windows into proportional Niri zones: an anchored picker on the SSD snap button and a drop-zone overlay driven by the compositor's own InteractiveMove events. No input-device access.",
+  "version": "0.1.0",
+  "license": "GPL-3.0-or-later",
+  "author": "kidult226",
+  "icon": "grid_view",
+  "type": "composite",
+  "components": {
+    "daemon": "./DuxZonesDaemon.qml",
+    "widget": "./DuxZonesWidget.qml"
+  },
+  "settings": "./DuxZonesSettings.qml",
+  "capabilities": ["daemon", "dankbar-widget", "window-management", "niri"],
+  "category": "window-management",
+  "compositors": ["niri"],
+  "distro": ["any"],
+  "requires": ["niri"],
+  "requires_dms": ">=2.0.0",
+  "permissions": ["settings_read", "settings_write"]
+}
