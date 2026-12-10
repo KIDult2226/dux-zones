@@ -62,7 +62,10 @@ export function duplicateHandlers(source) {
 
         const current = stack.length > 0 ? stack[stack.length - 1] : null;
         if (current && depth === current.depth + 1) {
-            const match = line.match(/^\s*(on[A-Z]\w*)\s*:/);
+            // Attached handlers (`Component.onCompleted`, `Keys.onPressed`) are plain
+            // members of the same object, so a second one is just as fatal as a
+            // duplicated `onFooChanged`.
+            const match = line.match(/^\s*((?:[A-Z]\w*\.)?on[A-Z]\w*)\s*:/);
             if (match) {
                 const name = match[1];
                 if (current.handlers.has(name))
@@ -110,6 +113,14 @@ test("no QML object declares one signal handler twice", () => {
             failures.push(`${name}: ${duplicate}`);
     }
     assert.deepEqual(failures, []);
+});
+
+test("scanner reports duplicated attached handlers", () => {
+    const duplicates = duplicateHandlers(
+        "Item {\n    Component.onCompleted: a()\n    Component.onCompleted: b()\n}\n"
+    );
+    assert.equal(duplicates.length, 1);
+    assert.match(duplicates[0], /Component\.onCompleted/);
 });
 
 test("scanner reports a duplicated handler instead of passing it", () => {
