@@ -34,6 +34,7 @@ PluginComponent {
         portraitLayoutId: pluginData.portraitLayoutId || "portrait-split",
         landscapePresets: pluginData.landscapePresets || [],
         portraitPresets: pluginData.portraitPresets || [],
+        floatingPolicy: pluginData.floatingPolicy || "tile",
         displayLayouts: root.displayLayouts()
     })
 
@@ -114,7 +115,12 @@ PluginComponent {
     function snap(windowId, output, layout, zone) {
         const workspaceId = root.workspaceIdForWindow(windowId) ?? root.activeWorkspaceForOutput(output);
         const windows = root.windowsForWorkspace(workspaceId);
-        const plan = Engine.planSnapToZone(windows, windowId, layout, zone);
+        const screen = root.screenByName(output);
+        const plan = Engine.planSnapToZone(windows, windowId, layout, zone, {
+            floatingPolicy: root.config.floatingPolicy,
+            areaW: screen ? screen.width : 0,
+            areaH: screen ? screen.height : 0
+        });
         root.execute(plan);
     }
 

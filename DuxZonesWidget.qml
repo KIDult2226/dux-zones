@@ -21,6 +21,7 @@ PluginComponent {
         portraitLayoutId: pluginData.portraitLayoutId || "portrait-split",
         landscapePresets: pluginData.landscapePresets || [],
         portraitPresets: pluginData.portraitPresets || [],
+        floatingPolicy: pluginData.floatingPolicy || "tile",
         displayLayouts: pluginData.displayLayouts || {}
     })
 
@@ -54,12 +55,41 @@ PluginComponent {
         return (NiriService.windows || []).filter(window => window.workspace_id === workspaceId);
     }
 
+    function screenFor(name) {
+        const screens = Quickshell.screens;
+        for (let i = 0; i < screens.length; i++) {
+            if (screens[i].name === name)
+                return screens[i];
+        }
+        return null;
+    }
+
+    function focusedWindowOn(windows) {
+        for (let i = 0; i < windows.length; i++) {
+            if (windows[i].is_focused)
+                return windows[i];
+        }
+        return null;
+    }
+
     function applyLayout(layout) {
         if (!root.focusedWorkspace) {
             root.log.warn("no focused workspace");
             return;
         }
-        const plan = Engine.planApplyPreset(root.windowsForWorkspace(root.focusedWorkspace.id), layout, {});
+        const windows = root.windowsForWorkspace(root.focusedWorkspace.id);
+        const focused = root.focusedWindowOn(windows);
+        const hasTiled = windows.some(window => !window.is_floating && !window.is_minimized);
+        // A floating target has to be named explicitly, otherwise the engine
+        // has no reason to pull it into the tiled layout.
+        const targetWindowId = focused && (focused.is_floating || !hasTiled) ? focused.id : undefined;
+        const screen = root.screenFor(root.outputName);
+        const plan = Engine.planApplyPreset(windows, layout, {
+            floatingPolicy: root.config.floatingPolicy,
+            targetWindowId: targetWindowId,
+            areaW: screen ? screen.width : 0,
+            areaH: screen ? screen.height : 0
+        });
         if (plan.error) {
             root.log.warn("layout rejected:", plan.error);
             return;

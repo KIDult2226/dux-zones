@@ -260,6 +260,30 @@ PluginSettings {
             unit: "%"
         }
 
+        StyledRect {
+            width: parent.width
+            height: 1
+            color: Theme.surfaceVariant
+        }
+
+        StyledText {
+            text: "浮动窗口"
+            font.pixelSize: Theme.fontSizeMedium
+            font.weight: Font.DemiBold
+            color: Theme.surfaceText
+        }
+
+        SelectionSetting {
+            settingKey: "floatingPolicy"
+            label: "浮动窗口分屏策略"
+            description: "转为平铺：吸附时把浮动窗口并入分屏。保持浮动：只调整大小和位置，窗口仍浮动。"
+            options: [
+                { label: "转为平铺", value: "tile" },
+                { label: "保持浮动", value: "keep-floating" }
+            ]
+            defaultValue: "tile"
+        }
+
         StyledText {
             text: "默认布局"
             font.pixelSize: Theme.fontSizeMedium

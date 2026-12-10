@@ -113,9 +113,18 @@ test("snapping a window puts it in the requested zone slot", () => {
     // Window 3 must be focused last (the snapped window keeps focus).
     assert.equal(actions[actions.length - 1], "focus-window --id 3");
 
-    // Visual order after the plan: 1, 3, 2 — recover it from the first column
-    // focus and the consume sequence.
-    assert.equal(actions[0], "focus-window --id 1");
+    // Visual order after the plan: 1, 3, 2. The order is fixed by
+    // move-column-to-first walked in reverse, so the focused ids are 2, 3, 1.
+    const moved = [];
+    for (let i = 0; i < actions.length; i++) {
+        if (actions[i] === "move-column-to-first")
+            moved.push(actions[i - 1]);
+    }
+    assert.deepEqual(moved, [
+        "focus-window --id 2",
+        "focus-window --id 3",
+        "focus-window --id 1"
+    ]);
     // The second slot is fed with 50% height in its column.
     assert.ok(actions.some(a => a.startsWith("set-window-height --id 3")));
 });
@@ -233,4 +242,235 @@ test("layout clamps and normalization tolerate sloppy custom layouts", () => {
     const rows = E.normalizedRows([0, 0]);
     assert.deepEqual(rows, [50, 50]);
     assert.equal(E.layoutById({ customLayouts: [] }, "nope"), null);
+});
+
+const floatingWin = (id, col, row) => ({
+    id,
+    is_floating: true,
+    is_minimized: false,
+    layout: { pos_in_scrolling_layout: [col, row] }
+});
+
+test("plan widths keep the preset ratios for the columns that exist", () => {
+    assert.deepEqual(E.planWidths(E.findPreset("dual"), 1), [50]);
+    assert.deepEqual(E.planWidths(E.findPreset("main-stack"), 2).map(Math.round), [67, 33]);
+    // A sloppy preset is renormalised over its own columns, not over the plan.
+    assert.deepEqual(E.planWidths({ columns: [{ widthPct: 70 }, { widthPct: 20 }] }, 2).map(Math.round), [78, 22]);
+    assert.deepEqual(E.planWidths({ columns: [] }, 2), [100, 100]);
+});
+
+test("snapping a floating window tiles it before reshaping the columns", () => {
+    const windows = [win(1, 0, 0), floatingWin(2, 0, 1)];
+    const plan = E.planSnapToZone(windows, 2, E.findPreset("dual"), { col: 1, row: 0 }, {
+        floatingPolicy: "tile"
+    });
+
+    assert.equal(plan.error, "");
+    const actions = plan.actions.map(a => a.join(" "));
+    assert.equal(actions[0], "focus-window --id 2");
+    assert.equal(actions[1], "move-window-to-tiling --id 2");
+    assert.ok(actions.indexOf("expel-window-from-column") > 1, actions.join("\n"));
+    assert.ok(actions.indexOf("move-window-to-tiling --id 2") < actions.indexOf("set-column-width 50.00%"));
+    // The floating window was pulled into the plan, so both columns exist.
+    assert.deepEqual(plan.counts, [1, 1]);
+    assert.equal(actions[actions.length - 1], "focus-window --id 2");
+});
+
+test("a floating-only workspace can still apply a preset in tile mode", () => {
+    const plan = E.planApplyPreset([floatingWin(7, 0, 0)], E.findPreset("dual"), {
+        floatingPolicy: "tile"
+    });
+
+    assert.equal(plan.error, "");
+    const actions = plan.actions.map(a => a.join(" "));
+    assert.equal(actions[0], "focus-window --id 7");
+    assert.equal(actions[1], "move-window-to-tiling --id 7");
+    assert.ok(actions.includes("set-column-width 50.00%"), actions.join("\n"));
+    assert.equal(actions[actions.length - 1], "focus-window --id 7");
+});
+
+test("apply-layout names the floating target so tile mode includes it", () => {
+    const windows = [win(1, 0, 0), floatingWin(2, 0, 1)];
+    const plan = E.planApplyPreset(windows, E.findPreset("dual"), {
+        floatingPolicy: "tile",
+        targetWindowId: 2
+    });
+
+    const actions = plan.actions.map(a => a.join(" "));
+    assert.equal(actions[0], "focus-window --id 2");
+    assert.equal(actions[1], "move-window-to-tiling --id 2");
+    assert.ok(actions.includes("set-column-width 50.00%"), actions.join("\n"));
+});
+
+test("keep-floating snaps size and move the window with pixel geometry", () => {
+    const layout = E.findPreset("dual");
+    const windows = [floatingWin(4, 0, 0)];
+
+    const left = E.planSnapToZone(windows, 4, layout, { col: 0, row: 0 }, {
+        floatingPolicy: "keep-floating",
+        areaW: 1920,
+        areaH: 1080
+    });
+    assert.equal(left.error, "");
+    assert.deepEqual(left.actions.map(a => a.join(" ")), [
+        "focus-window --id 4",
+        "set-window-width --id 4 960",
+        "set-window-height --id 4 1080",
+        "move-floating-window --id 4 -x 0 -y 0"
+    ]);
+
+    const right = E.planSnapToZone(windows, 4, layout, { col: 1, row: 0 }, {
+        floatingPolicy: "keep-floating",
+        areaW: 1920,
+        areaH: 1080
+    });
+    const actions = right.actions.map(a => a.join(" "));
+    assert.deepEqual(actions, [
+        "focus-window --id 4",
+        "set-window-width --id 4 960",
+        "set-window-height --id 4 1080",
+        "move-floating-window --id 4 -x 960 -y 0"
+    ]);
+    assert.ok(!actions.includes("move-window-to-tiling --id 4"));
+});
+
+test("keep-floating preset places only the target floating window", () => {
+    const windows = [floatingWin(1, 0, 0), floatingWin(2, 0, 1)];
+    const plan = E.planApplyPreset(windows, E.findPreset("dual"), {
+        floatingPolicy: "keep-floating",
+        targetWindowId: 2,
+        areaW: 1920,
+        areaH: 1080
+    });
+
+    assert.equal(plan.error, "");
+    const actions = plan.actions.map(a => a.join(" "));
+    assert.deepEqual(actions, [
+        "focus-window --id 2",
+        "set-window-width --id 2 960",
+        "set-window-height --id 2 1080",
+        "move-floating-window --id 2 -x 0 -y 0"
+    ]);
+    // The other floating window keeps its size and position: no action names it.
+    assert.ok(actions.every(action => !action.includes("--id 1")), actions.join("\n"));
+
+    // With a single floating window it is an implicit target.
+    const single = E.planApplyPreset([floatingWin(5, 0, 0)], E.findPreset("dual"), {
+        floatingPolicy: "keep-floating",
+        areaW: 1920,
+        areaH: 1080
+    });
+    assert.equal(single.actions.length, 4);
+
+    // Two floaters and no target: genuinely nothing to do.
+    const none = E.planApplyPreset(windows, E.findPreset("dual"), {
+        floatingPolicy: "keep-floating",
+        areaW: 1920,
+        areaH: 1080
+    });
+    assert.deepEqual(none.actions, []);
+    assert.match(none.error, /浮动/);
+});
+
+test("snapping the rightmost window to column 0 reorders with move-column-to-first", () => {
+    const windows = [win(1, 0, 0), win(2, 0, 1), win(3, 1, 0)];
+    const plan = E.planSnapToZone(windows, 3, E.findPreset("main-stack"), { col: 0, row: 0 });
+
+    assert.equal(plan.error, "");
+    assert.deepEqual(plan.counts, [1, 2]);
+    const actions = plan.actions.map(a => a.join(" "));
+
+    // Expel every window into a single-window column (starting from the
+    // current rightmost/bottom-most one), then pull columns left in reverse.
+    assert.deepEqual(actions.slice(0, 12), [
+        "focus-window --id 3",
+        "expel-window-from-column",
+        "focus-window --id 2",
+        "expel-window-from-column",
+        "focus-window --id 1",
+        "expel-window-from-column",
+        "focus-window --id 2",
+        "move-column-to-first",
+        "focus-window --id 1",
+        "move-column-to-first",
+        "focus-window --id 3",
+        "move-column-to-first"
+    ]);
+
+    // Merging into multi-row columns happens only after the order is fixed.
+    const lastMove = actions.lastIndexOf("move-column-to-first");
+    const firstConsume = actions.indexOf("consume-window-into-column");
+    assert.ok(firstConsume > lastMove, actions.join("\n"));
+
+    assert.ok(actions.includes("set-column-width 66.67%"), actions.join("\n"));
+    assert.equal(actions[actions.length - 1], "focus-window --id 3");
+});
+
+test("a single window snapped to a half-width zone keeps the preset width", () => {
+    const layout = E.findPreset("dual");
+
+    const left = E.planSnapToZone([win(1, 0, 0)], 1, layout, { col: 0, row: 0 });
+    assert.equal(left.error, "");
+    const leftActions = left.actions.map(a => a.join(" "));
+    assert.ok(leftActions.includes("set-column-width 50.00%"), leftActions.join("\n"));
+    assert.ok(!leftActions.includes("set-column-width 100.00%"));
+    assert.deepEqual(left.widths, [50]);
+    assert.deepEqual(left.counts, [1]);
+
+    const right = E.planSnapToZone([win(1, 0, 0)], 1, layout, { col: 1, row: 0 });
+    assert.ok(right.actions.map(a => a.join(" ")).includes("set-column-width 50.00%"));
+});
+
+test("keep-floating reports instead of emitting invalid actions", () => {
+    const tiled = E.planSnapToZone([win(1, 0, 0)], 1, E.findPreset("dual"), { col: 0, row: 0 }, {
+        floatingPolicy: "keep-floating",
+        areaW: 1920,
+        areaH: 1080
+    });
+    assert.deepEqual(tiled.actions, []);
+    assert.match(tiled.error, /浮动窗口/);
+
+    const noArea = E.planSnapToZone([floatingWin(4, 0, 0)], 4, E.findPreset("dual"), { col: 0, row: 0 }, {
+        floatingPolicy: "keep-floating"
+    });
+    assert.deepEqual(noArea.actions, []);
+    assert.match(noArea.error, /尺寸/);
+});
+
+test("splitting visits the current columns bottom-up, not the requested order", () => {
+    // One column, top to bottom: 3, 4, 2, 1. `expel-window-from-column`
+    // expels the column's bottom window, so the visited window must be the
+    // bottom one at that moment: 1, 2, 4, 3.
+    const windows = [win(3, 0, 0), win(4, 0, 1), win(2, 0, 2), win(1, 0, 3)];
+    const plan = E.planSnapToZone(windows, 1, E.findPreset("main-stack"), { col: 0, row: 0 });
+
+    const actions = plan.actions.map(a => a.join(" "));
+    const expels = [];
+    for (let i = 0; i < actions.length; i++) {
+        if (actions[i] === "expel-window-from-column")
+            expels.push(actions[i - 1]);
+    }
+    assert.deepEqual(expels, [
+        "focus-window --id 1",
+        "focus-window --id 2",
+        "focus-window --id 4",
+        "focus-window --id 3"
+    ]);
+    assert.equal(actions[actions.length - 1], "focus-window --id 1");
+});
+
+test("the first column group is merged after the split too", () => {
+    // quad with three windows gives counts [2, 1]; the first group must be
+    // merged explicitly now that step 1 split every column.
+    const plan = E.planSnapToZone([win(1, 0, 0), win(2, 0, 1), win(3, 0, 2)], 3, E.findPreset("quad"), { col: 0, row: 1 });
+    assert.deepEqual(plan.counts, [2, 1]);
+
+    const actions = plan.actions.map(a => a.join(" "));
+    const consume = actions.indexOf("consume-window-into-column");
+    assert.ok(consume > 0, actions.join("\n"));
+    assert.equal(actions[consume - 1], "focus-window --id 1");
+    assert.ok(consume < actions.indexOf("set-column-width 50.00%"));
+    // The two windows of the first column get 50% heights each.
+    assert.ok(actions.includes("set-window-height --id 1 50.00%"));
+    assert.ok(actions.includes("set-window-height --id 3 50.00%"));
 });

@@ -179,6 +179,20 @@ function normalizedWidths(columns) {
     });
 }
 
+// Column widths for the columns a plan actually uses. The preset is
+// normalized over all of its own columns first, then cut down to the columns
+// that exist: a missing trailing column never stretches its neighbours, which
+// is what keeps a lone window in a half-width zone at 50% instead of 100%.
+function planWidths(layout, columnCount) {
+    var widths = normalizedWidths((layout && layout.columns) || []);
+    var count = Math.max(1, columnCount | 0);
+    while (widths.length < count) {
+        var last = widths.length ? widths[widths.length - 1] : 100;
+        widths.push(last);
+    }
+    return widths.slice(0, count);
+}
+
 // Row heights of one column, normalized to 100%.
 function normalizedRows(rows) {
     var heights = rows.map(function (row) {
@@ -320,15 +334,64 @@ function sortedWindows(windows) {
     return sorted;
 }
 
-function tiledWindows(windows) {
+var FLOATING_POLICIES = ["tile", "keep-floating"];
+
+// What a plan does with floating windows. `tile` (the default) lets them join
+// the tiling layout, `keep-floating` leaves them floating and moves them by
+// explicit pixel geometry instead.
+function floatingPolicy(options) {
+    options = options || {};
+    return options.floatingPolicy === "keep-floating" ? "keep-floating" : "tile";
+}
+
+function sameWindowId(a, b) {
+    return a === b || String(a) === String(b);
+}
+
+function activeWindows(windows) {
     return sortedWindows(windows).filter(function (window) {
-        return window && !window.is_floating && !window.is_minimized;
+        return window && !window.is_minimized;
     });
+}
+
+function tiledWindows(windows) {
+    return activeWindows(windows).filter(function (window) {
+        return !window.is_floating;
+    });
+}
+
+// Windows a plan restructures. Floating windows only join the plan when the
+// policy tiles them: either the workspace has nothing tiled at all, or the
+// floating window is the explicit target of the plan (a snap, or the widget's
+// apply-layout when the focused window is floating).
+function planWindows(windows, options) {
+    options = options || {};
+    var active = activeWindows(windows);
+    var tiled = active.filter(function (window) {
+        return !window.is_floating;
+    });
+    if (floatingPolicy(options) !== "tile")
+        return tiled;
+    if (tiled.length === 0)
+        return active;
+
+    var targetId = options.targetWindowId;
+    if (targetId === undefined || targetId === null)
+        return tiled;
+
+    var selected = tiled.slice();
+    for (var i = 0; i < active.length; i++) {
+        if (active[i].is_floating && sameWindowId(active[i].id, targetId)) {
+            selected.push(active[i]);
+            break;
+        }
+    }
+    return selected.length === tiled.length ? tiled : sortedWindows(selected);
 }
 
 function indexOfWindow(windows, id) {
     for (var i = 0; i < windows.length; i++) {
-        if (windows[i].id === id)
+        if (sameWindowId(windows[i].id, id))
             return i;
     }
     return -1;
@@ -340,7 +403,7 @@ function indexOfWindow(windows, id) {
 // visual order, which is how snapping puts one particular window into a zone.
 function planApply(windows, layout, options) {
     options = options || {};
-    var wins = tiledWindows(windows);
+    var wins = planWindows(windows, options);
     var n = wins.length;
     var empty = { actions: [], counts: [], widths: [], heights: [], error: "" };
 
@@ -379,7 +442,7 @@ function planApply(windows, layout, options) {
         columns.push({ widthPct: last ? last.widthPct : 100, rows: [100] });
     }
 
-    var widths = normalizedWidths(columns);
+    var widths = planWidths(layout, columnCount);
     var actions = [];
 
     function act() {
@@ -390,22 +453,43 @@ function planApply(windows, layout, options) {
         act("focus-window", "--id", String(id));
     }
 
-    // 1. Merge everything into the first column, in visual order.
-    focusId(wins[0].id);
-    for (var c = 0; c < n - 1; c++)
-        act("consume-window-into-column");
+    // 0. Floating windows the policy tiles must join the tiling layout before
+    //    any column is restructured; niri only reshapes tiled columns.
+    for (var f = 0; f < n; f++) {
+        if (!wins[f].is_floating)
+            continue;
+        focusId(wins[f].id);
+        act("move-window-to-tiling", "--id", String(wins[f].id));
+    }
 
-    // 2. Expel the rows beyond the first column; each expel appends a
-    //    single-window column in order.
-    for (var e = 0; e < n - counts[0]; e++)
+    // 1. Split every multi-window column. `expel-window-from-column` expels
+    //    the *bottom* window of the focused column, not the focused window, so
+    //    visit the windows in their current layout order from the
+    //    rightmost/bottom-most one: each visit then expels the visited window
+    //    itself, whatever its row, and every column ends up with one window.
+    var splitOrder = sortedWindows(wins).reverse();
+    for (var s = 0; s < splitOrder.length; s++) {
+        focusId(splitOrder[s].id);
         act("expel-window-from-column");
+    }
 
-    // 3. Merge groups of single-window columns.
-    var start = counts[0];
-    for (var g = 1; g < counts.length; g++) {
-        focusId(wins[start].id);
-        for (var m = 0; m < counts[g] - 1; m++)
-            act("consume-window-into-column");
+    // 2. Left-to-right order. `move-column-to-first` always moves the focused
+    //    column to the far left, so walking right to left leaves exactly
+    //    [wins[0], wins[1], ..., wins[n-1]].
+    for (var o = n - 1; o >= 0; o--) {
+        focusId(wins[o].id);
+        act("move-column-to-first");
+    }
+
+    // 3. Merge groups of single-window columns. The first group needs this
+    //    too now that step 1 split every column.
+    var start = 0;
+    for (var g = 0; g < counts.length; g++) {
+        if (counts[g] > 1) {
+            focusId(wins[start].id);
+            for (var m = 0; m < counts[g] - 1; m++)
+                act("consume-window-into-column");
+        }
         start += counts[g];
     }
 
@@ -477,11 +561,87 @@ function rowHeights(column, count) {
     });
 }
 
+// Zone under (col, row) as fractions of the work area, without the preview
+// gap: a half-width zone starts at exactly 0.5 of the work area.
+function zoneRectFor(layout, zone) {
+    var columns = (layout && layout.columns) || [];
+    var rects = zoneRects(layout, { gap: 0 });
+    if (rects.length === 0)
+        return { col: 0, row: 0, x: 0, y: 0, w: 1, h: 1 };
+
+    var col = Math.max(0, Math.min((zone && zone.col) | 0, Math.max(0, columns.length - 1)));
+    var rowCount = columns.length ? columns[col].rows.length : 1;
+    var row = Math.max(0, Math.min((zone && zone.row) | 0, Math.max(0, rowCount - 1)));
+
+    for (var i = 0; i < rects.length; i++) {
+        if (rects[i].col === col && rects[i].row === row)
+            return rects[i];
+    }
+    return rects[0];
+}
+
+// `keep-floating` snap: never tile. Size the window to the zone and move it
+// there with explicit pixel geometry derived from the output work area.
+function planKeepFloatingSnap(windows, windowId, layout, zone, options) {
+    var empty = { actions: [], counts: [], widths: [], heights: [], error: "" };
+    var target = null;
+    var active = activeWindows(windows);
+    for (var i = 0; i < active.length; i++) {
+        if (sameWindowId(active[i].id, windowId)) {
+            target = active[i];
+            break;
+        }
+    }
+    if (!target) {
+        empty.error = "目标窗口不在当前工作区";
+        return empty;
+    }
+    if (!target.is_floating) {
+        // keep-floating only knows how to place floating windows; sizing and
+        // move-floating-window would be rejected by niri on a tiled window.
+        empty.error = "目标窗口不是浮动窗口";
+        return empty;
+    }
+
+    var areaW = Number(options.areaW);
+    var areaH = Number(options.areaH);
+    if (!(areaW > 0) || !(areaH > 0)) {
+        empty.error = "缺少输出尺寸，无法保持浮动";
+        return empty;
+    }
+
+    var rect = zoneRectFor(layout, zone);
+    var id = String(target.id);
+    var x = Math.round(rect.x * areaW);
+    var y = Math.round(rect.y * areaH);
+    var w = Math.round(rect.w * areaW);
+    var h = Math.round(rect.h * areaH);
+
+    return {
+        actions: [
+            ["focus-window", "--id", id],
+            ["set-window-width", "--id", id, String(w)],
+            ["set-window-height", "--id", id, String(h)],
+            ["move-floating-window", "--id", id, "-x", String(x), "-y", String(y)]
+        ],
+        counts: [],
+        widths: [],
+        heights: [],
+        error: "",
+        floating: true,
+        zone: { col: rect.col, row: rect.row }
+    };
+}
+
 // Snaps one window into the zone at (col, row): the requested window takes
 // that slot, the others keep their relative order around it.
 function planSnapToZone(windows, windowId, layout, zone, options) {
     options = options || {};
-    var wins = tiledWindows(windows);
+
+    if (floatingPolicy(options) === "keep-floating")
+        return planKeepFloatingSnap(windows, windowId, layout, zone, options);
+
+    var wins = planWindows(windows, { targetWindowId: windowId, floatingPolicy: "tile" });
     var n = wins.length;
     if (n === 0)
         return { actions: [], error: "没有可平铺的窗口" };
@@ -503,13 +663,15 @@ function planSnapToZone(windows, windowId, layout, zone, options) {
     var order = [];
     var others = [];
     for (var j = 0; j < wins.length; j++) {
-        if (wins[j].id !== windowId)
+        if (!sameWindowId(wins[j].id, windowId))
             others.push(wins[j].id);
     }
     for (var k = 0; k < n; k++)
         order.push(k === slot ? windowId : others.shift());
 
-    var plan = planApply(wins, layout, {
+    var plan = planApply(windows, layout, {
+        floatingPolicy: "tile",
+        targetWindowId: windowId,
         counts: counts,
         order: order,
         focusWindowId: options.restoreFocus === true ? options.previousWindowId : windowId
@@ -519,9 +681,49 @@ function planSnapToZone(windows, windowId, layout, zone, options) {
     return plan;
 }
 
+// The floating window a `keep-floating` preset should place: an explicit
+// target, the focused window, or the only floating window on the workspace.
+function keepFloatingTargetId(windows, options) {
+    var floating = activeWindows(windows).filter(function (window) {
+        return window.is_floating;
+    });
+    if (floating.length === 0)
+        return null;
+
+    var candidates = [options.targetWindowId, options.focusWindowId];
+    for (var c = 0; c < candidates.length; c++) {
+        if (candidates[c] === undefined || candidates[c] === null)
+            continue;
+        for (var i = 0; i < floating.length; i++) {
+            if (sameWindowId(floating[i].id, candidates[c]))
+                return floating[i].id;
+        }
+    }
+
+    return floating.length === 1 ? floating[0].id : null;
+}
+
 // One-shot apply of a preset to the whole workspace.
 function planApplyPreset(windows, layout, options) {
-    return planApply(windows, layout, options || {});
+    options = options || {};
+
+    if (floatingPolicy(options) === "keep-floating") {
+        var targetId = keepFloatingTargetId(windows, options);
+        if (targetId === null) {
+            return {
+                actions: [],
+                counts: [],
+                widths: [],
+                heights: [],
+                error: "没有可放置的浮动窗口"
+            };
+        }
+        // The preset's first zone is where the floating window goes; other
+        // floating windows keep their size and position untouched.
+        return planSnapToZone(windows, targetId, layout, { col: 0, row: 0 }, options);
+    }
+
+    return planApply(windows, layout, options);
 }
 
 // ---------------------------------------------------------------------------
@@ -637,12 +839,14 @@ if (typeof module !== "undefined" && module.exports) {
     module.exports = {
         PRESETS: PRESETS,
         TRIGGER_MODES: TRIGGER_MODES,
+        FLOATING_POLICIES: FLOATING_POLICIES,
         clone: clone,
         findPreset: findPreset,
         allLayouts: allLayouts,
         layoutById: layoutById,
         percent: percent,
         normalizedWidths: normalizedWidths,
+        planWidths: planWidths,
         normalizedRows: normalizedRows,
         zoneRects: zoneRects,
         hitTest: hitTest,
@@ -650,6 +854,9 @@ if (typeof module !== "undefined" && module.exports) {
         slotCounts: slotCounts,
         sortedWindows: sortedWindows,
         tiledWindows: tiledWindows,
+        floatingPolicy: floatingPolicy,
+        planWindows: planWindows,
+        zoneRectFor: zoneRectFor,
         planApply: planApply,
         planApplyPreset: planApplyPreset,
         planSnapToZone: planSnapToZone,
