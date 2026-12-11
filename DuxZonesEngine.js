@@ -649,12 +649,6 @@ function planKeepFloatingSnap(windows, windowId, layout, zone, options) {
 // actually stays on the right half.
 function planFloatSnapToZone(windows, windowId, layout, zone, options) {
     var empty = { actions: [], counts: [], widths: [], heights: [], error: "" };
-    var areaW = Number(options.areaW);
-    var areaH = Number(options.areaH);
-    if (!(areaW > 0) || !(areaH > 0)) {
-        empty.error = "缺少输出尺寸，无法精确放置";
-        return empty;
-    }
 
     var target = null;
     var active = activeWindows(windows);
@@ -671,17 +665,17 @@ function planFloatSnapToZone(windows, windowId, layout, zone, options) {
 
     var rect = zoneRectFor(layout, zone);
     var id = String(target.id);
-    var x = Math.round(rect.x * areaW);
-    var y = Math.round(rect.y * areaH);
-    var w = Math.round(rect.w * areaW);
-    var h = Math.round(rect.h * areaH);
 
+    // Proportions of the working area, not output pixels: niri resolves them
+    // against the area left over by exclusive zones, so the window lands
+    // inside the bar/dock band instead of on top of it (a pixel rect based on
+    // the full output would cover both).
     var actions = [["focus-window", "--id", id]];
     if (!target.is_floating)
         actions.push(["move-window-to-floating", "--id", id]);
-    actions.push(["set-window-width", "--id", id, String(w)]);
-    actions.push(["set-window-height", "--id", id, String(h)]);
-    actions.push(["move-floating-window", "--id", id, "-x", String(x), "-y", String(y)]);
+    actions.push(["set-window-width", "--id", id, percent(rect.w * 100)]);
+    actions.push(["set-window-height", "--id", id, percent(rect.h * 100)]);
+    actions.push(["move-floating-window", "--id", id, "-x", percent(rect.x * 100), "-y", percent(rect.y * 100)]);
     actions.push(["focus-window", "--id", String(options.restoreFocus === true && options.previousWindowId !== undefined ? options.previousWindowId : id)]);
 
     return {
