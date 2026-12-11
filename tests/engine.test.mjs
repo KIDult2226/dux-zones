@@ -153,39 +153,66 @@ test("snapping can restore the previous focus instead", () => {
     assert.equal(actions[actions.length - 1], "focus-window --id 1");
 });
 
-test("drag overlay honours off / always / top-trigger", () => {
-    const zones = E.zoneRects(E.findPreset("dual"), { gap: 0 });
+test("off disables the overlay, selector shows it while dragging", () => {
     const area = { areaW: 1000, areaH: 800 };
 
     const off = E.newDragState({ mode: "off" });
-    E.updateDrag(off, { ...area, x: 10, y: 10, zones, time: 0 });
+    E.updateDrag(off, { ...area, x: 10, y: 10 });
     assert.equal(off.visible, false);
+    assert.equal(off.selector, null);
 
-    const always = E.newDragState({ mode: "always" });
-    E.updateDrag(always, { ...area, x: 10, y: 400, zones, time: 0 });
-    assert.equal(always.visible, true);
-    assert.equal(always.zone.col, 0);
-
-    const top = E.newDragState({ mode: "top-trigger", topBandPx: 100 });
-    E.updateDrag(top, { ...area, x: 10, y: 400, zones, time: 0 });
-    assert.equal(top.visible, false);
-    E.updateDrag(top, { ...area, x: 10, y: 40, zones, time: 10 });
-    assert.equal(top.visible, true);
-    assert.equal(top.zone.col, 0);
-
-    const zone = E.endDrag(top);
-    assert.equal(zone.col, 0);
-    assert.equal(top.visible, false);
-    assert.equal(top.zone, null);
+    const layouts = [
+        { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) },
+        { id: "quad", name: "Quad", zones: E.zoneRects(E.findPreset("quad"), { gap: 0 }) }
+    ];
+    const state = E.newDragState({ mode: "selector", layouts, defaultLayoutId: "dual" });
+    E.updateDrag(state, { ...area, x: 500, y: 400 });
+    assert.equal(state.visible, true);
+    assert.equal(state.activeLayoutId, "dual");
+    assert.ok(state.zone);
+    assert.equal(state.zone.col, 0);
 });
 
-test("top-trigger delay only shows after the delay elapses", () => {
-    const zones = E.zoneRects(E.findPreset("dual"), { gap: 0 });
-    const state = E.newDragState({ mode: "top-trigger", topBandPx: 100, showDelayMs: 120 });
-    E.updateDrag(state, { areaW: 1000, areaH: 800, x: 10, y: 40, zones, time: 1000 });
+test("hovering a thumbnail switches the layout and clears the zone", () => {
+    const area = { areaW: 1000, areaH: 800 };
+    const layouts = [
+        { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) },
+        { id: "quad", name: "Quad", zones: E.zoneRects(E.findPreset("quad"), { gap: 0 }) }
+    ];
+    const state = E.newDragState({ mode: "selector", layouts, defaultLayoutId: "dual" });
+    E.updateDrag(state, { ...area, x: 500, y: 400 });
+
+    const rect = E.selectorRect(area.areaW, layouts.length);
+    const second = rect.thumbs[1];
+    E.updateDrag(state, { ...area, x: second.x + 4, y: second.y + 4 });
+    assert.equal(state.selectorHover, 1);
+    assert.equal(state.activeLayoutId, "quad");
+    assert.equal(state.zone, null, "pointer over a thumbnail must not snap to a zone");
+
+    // Back over the zones: now hit-tested against the quad layout.
+    E.updateDrag(state, { ...area, x: 100, y: 400 });
+    assert.ok(state.zone);
+    assert.equal(state.zone.col, 0);
+
+    const zone = E.endDrag(state);
+    assert.ok(zone);
     assert.equal(state.visible, false);
-    E.updateDrag(state, { areaW: 1000, areaH: 800, x: 10, y: 40, zones, time: 1300 });
-    assert.equal(state.visible, true);
+});
+
+test("selector geometry is centred, uses thumbnails, and misses the padding", () => {
+    const rect = E.selectorRect(1000, 5);
+    assert.equal(rect.w, 5 * 56 + 4 * 8 + 20);
+    assert.equal(rect.h, 60);
+    assert.equal(rect.x, Math.round((1000 - rect.w) / 2));
+    assert.equal(rect.thumbs.length, 5);
+    assert.equal(E.hitSelector(rect, rect.x + 2, rect.y + 2), -1);
+    assert.equal(E.hitSelector(rect, 999, 999), -1);
+    assert.equal(E.hitSelector(null, 0, 0), -1);
+    assert.equal(E.selectorRect(0, 5), null);
+    assert.equal(E.selectorRect(1000, 0), null);
+    assert.equal(E.selectorRect(1000, -1), null);
+    assert.equal(rect.thumbs[0].x, rect.x + rect.pad);
+    assert.equal(rect.thumbs[1].x, rect.thumbs[0].x + rect.thumbW + rect.gap);
 });
 
 test("default layout selection follows display, then orientation", () => {

@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import qs.Services
 import qs.Modules.Plugins
 import "DuxZonesEngine.js" as Engine
@@ -17,9 +18,7 @@ PluginComponent {
 
     readonly property var log: Log.scoped("duxZones")
 
-    readonly property string mode: pluginData.mode !== undefined ? pluginData.mode : "top-trigger"
-    readonly property int topBandPx: pluginData.topBandPx !== undefined ? Number(pluginData.topBandPx) : 90
-    readonly property int showDelayMs: pluginData.showDelayMs !== undefined ? Number(pluginData.showDelayMs) : 0
+    readonly property string mode: pluginData.mode !== undefined ? pluginData.mode : "selector"
     readonly property real overlayAlpha: {
         const raw = pluginData.overlayAlpha;
         if (raw === undefined)
@@ -159,16 +158,46 @@ PluginComponent {
     // ------------------------------------------------------------------
 
     function stateFor(output) {
-        return root.dragStates[output] || { shown: false, zones: [], activeZone: null, layoutName: "" };
+        return root.dragStates[output] || {
+            shown: false,
+            zones: [],
+            activeZone: null,
+            layoutName: "",
+            selector: null,
+            selectorItems: []
+        };
+    }
+
+    // Every layout offered on this output during a drag, with its zones
+    // precomputed so hovering a thumbnail is just an index lookup.
+    function selectorLayouts(output) {
+        const portrait = root.portraitFor(output);
+        return Engine.presetsForOrientation(root.config, portrait).map(layout => ({
+            id: layout.id,
+            name: layout.name,
+            zones: Engine.zoneRects(layout, {
+                gap: 0.012
+            })
+        }));
     }
 
     function publish(output, state, layout, zones, activeZone) {
         const next = Object.assign({}, root.dragStates);
+        const layouts = (state.config && state.config.layouts) || [];
         next[output] = {
+            engine: state,
             shown: state.visible,
             zones: zones,
             activeZone: activeZone,
-            layoutName: layout ? layout.name : ""
+            layoutName: layout ? layout.name : "",
+            selector: state.selector,
+            selectorItems: layouts.map((item, index) => ({
+                id: item.id,
+                name: item.name,
+                zones: item.zones,
+                hovered: index === state.selectorHover,
+                active: item.id === state.activeLayoutId
+            }))
         };
         root.dragStates = next;
     }
@@ -179,16 +208,16 @@ PluginComponent {
             return;
 
         const screen = root.screenByName(output);
-        const layout = root.layoutFor(output);
-        const zones = Engine.zoneRects(layout, { gap: 0.012 });
+        const layouts = root.selectorLayouts(output);
+        const defaultLayout = root.layoutFor(output);
         const phase = String(payload.phase || "update");
 
         let state = root.dragStates[output] && root.dragStates[output].engine;
         if (!state || phase === "begin") {
             state = Engine.newDragState({
                 mode: root.mode,
-                topBandPx: root.topBandPx,
-                showDelayMs: root.showDelayMs
+                layouts: layouts,
+                defaultLayoutId: defaultLayout ? defaultLayout.id : ""
             });
         }
 
@@ -196,10 +225,13 @@ PluginComponent {
             x: Number(payload.x) || 0,
             y: Number(payload.y) || 0,
             areaW: screen ? screen.width : 0,
-            areaH: screen ? screen.height : 0,
-            zones: zones,
-            time: Date.now()
+            areaH: screen ? screen.height : 0
         });
+
+        const activeId = state.activeLayoutId;
+        const active = layouts.find(item => item.id === activeId) || layouts[0] || null;
+        const zones = active ? active.zones : [];
+        const layout = Engine.layoutById(root.config, activeId) || defaultLayout;
 
         const store = Object.assign({}, root.dragStates);
         store[output] = Object.assign({}, store[output], { engine: state });
@@ -208,7 +240,7 @@ PluginComponent {
 
         if (phase === "end") {
             const zone = Engine.endDrag(state);
-            if (zone)
+            if (zone && Number(payload.window_id) >= 0)
                 root.snap(payload.window_id, output, layout, zone);
             root.publish(output, state, layout, zones, null);
         }
@@ -252,8 +284,34 @@ PluginComponent {
                 zones: screenHost.overlayState.zones
                 activeZone: screenHost.overlayState.activeZone
                 layoutName: screenHost.overlayState.layoutName
+                selector: screenHost.overlayState.selector
+                selectorItems: screenHost.overlayState.selectorItems
                 surfaceAlpha: root.overlayAlpha
             }
+        }
+    }
+
+    // Test/debug hook: feed a synthetic interactive-move sample so the
+    // selector can be inspected without dragging a real window.
+    IpcHandler {
+        target: "duxZones"
+
+        function simulateDrag(x: int, y: int, phase: string, output: string): string {
+            output = output || NiriService.currentOutput || (Quickshell.screens[0] ? Quickshell.screens[0].name : "");
+            if (!output)
+                return "NO_OUTPUT";
+            root.handleMove({
+                output: output,
+                x: x,
+                y: y,
+                phase: phase || "update",
+                window_id: -1
+            });
+            return "OK";
+        }
+
+        function state(): string {
+            return JSON.stringify(root.dragStates);
         }
     }
 }

@@ -221,34 +221,13 @@ PluginSettings {
 
         SelectionSetting {
             settingKey: "mode"
-            label: "覆层显示方式"
-            description: "拖入顶部触发带才显示，或拖动即显示。关闭后只保留 ⊞ 选择器。"
+            label: "拖动窗口时的覆层"
+            description: "拖动窗口时，屏幕上方中部出现布局选择条；指针移到哪个缩略图，就用哪个布局的格子来吸附。与 FancyZones / KZones 相同，不再依赖鼠标悬停顶部触发。"
             options: [
-                { label: "拖入顶部触发", value: "top-trigger" },
-                { label: "拖动即显示", value: "always" },
-                { label: "关闭", value: "off" }
+                { label: "显示布局选择条与吸附格子", value: "selector" },
+                { label: "关闭（仅保留 ⊞ 选择器）", value: "off" }
             ]
-            defaultValue: "top-trigger"
-        }
-
-        SliderSetting {
-            settingKey: "topBandPx"
-            label: "顶部触发带"
-            description: "指针进入距屏幕顶部多少像素时显示覆层。"
-            minimum: 0
-            maximum: 300
-            defaultValue: 90
-            unit: "px"
-        }
-
-        SliderSetting {
-            settingKey: "showDelayMs"
-            label: "显示延迟"
-            description: "进入触发带后等待多久再显示，避免误触。"
-            minimum: 0
-            maximum: 800
-            defaultValue: 0
-            unit: "ms"
+            defaultValue: "selector"
         }
 
         SliderSetting {

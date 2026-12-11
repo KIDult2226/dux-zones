@@ -730,14 +730,24 @@ function planApplyPreset(windows, layout, options) {
 // Drag-trigger state machine for the overlay.
 // ---------------------------------------------------------------------------
 
-var TRIGGER_MODES = ["top-trigger", "always", "off"];
+var TRIGGER_MODES = ["selector", "off"];
+
+// Geometry shared by the drag selector strip, the daemon and the tests: the
+// strip is centred on the output, one thumbnail per offered layout.
+var SELECTOR = {
+    thumbW: 56,
+    thumbH: 40,
+    gap: 8,
+    pad: 10,
+    top: 12,
+    radius: 10
+};
 
 function defaultDragConfig() {
     return {
-        mode: "top-trigger",
-        topBandPx: 90,
-        edgeMarginPx: 12,
-        showDelayMs: 0
+        mode: "selector",
+        layouts: [],
+        defaultLayoutId: ""
     };
 }
 
@@ -746,33 +756,103 @@ function newDragState(config) {
         config: Object.assign(defaultDragConfig(), config || {}),
         visible: false,
         zone: null,
-        bandEnteredAt: null
+        activeLayoutId: "",
+        selectorHover: -1,
+        selector: null
     };
 }
 
-// Feeds an interactive-move sample. `area` is the output's work area in
-// logical pixels, `(x, y)` the pointer inside that output.
+// Rectangles of the selector strip and every thumbnail, in output-local
+// logical pixels. `(x, y)` of the strip is the top-left corner.
+function selectorRect(areaW, count, options) {
+    var geometry = Object.assign({}, SELECTOR, options || {});
+    var width = Number(areaW);
+    var total = Number(count);
+    if (!isFinite(width) || width <= 0 || !isFinite(total) || total <= 0)
+        return null;
+
+    var stripW = total * geometry.thumbW + (total - 1) * geometry.gap + geometry.pad * 2;
+    var stripH = geometry.thumbH + geometry.pad * 2;
+    var x = Math.max(8, Math.round((width - stripW) / 2));
+    var y = geometry.top;
+    var thumbs = [];
+    for (var i = 0; i < total; i++) {
+        thumbs.push({
+            x: x + geometry.pad + i * (geometry.thumbW + geometry.gap),
+            y: y + geometry.pad,
+            w: geometry.thumbW,
+            h: geometry.thumbH
+        });
+    }
+    return {
+        x: x,
+        y: y,
+        w: stripW,
+        h: stripH,
+        thumbW: geometry.thumbW,
+        thumbH: geometry.thumbH,
+        gap: geometry.gap,
+        pad: geometry.pad,
+        thumbs: thumbs
+    };
+}
+
+// Thumbnail index under the pointer, or -1.
+function hitSelector(rect, px, py) {
+    if (!rect)
+        return -1;
+    for (var i = 0; i < rect.thumbs.length; i++) {
+        var thumb = rect.thumbs[i];
+        if (px >= thumb.x && px <= thumb.x + thumb.w && py >= thumb.y && py <= thumb.y + thumb.h)
+            return i;
+    }
+    return -1;
+}
+
+function activeLayout(state) {
+    var layouts = (state.config && state.config.layouts) || [];
+    var id = state.activeLayoutId || (state.config && state.config.defaultLayoutId) || "";
+    for (var i = 0; i < layouts.length; i++) {
+        if (layouts[i].id === id)
+            return layouts[i];
+    }
+    return layouts.length > 0 ? layouts[0] : null;
+}
+
+// Feeds an interactive-move sample. `areaW/areaH` are the output size in
+// logical pixels, `(x, y)` the pointer inside that output. Hovering a
+// thumbnail switches the active layout immediately, exactly like FancyZones'
+// layout picker; the zone under the pointer is reported so the overlay can
+// highlight it and endDrag can snap.
 function updateDrag(state, sample) {
     var config = state.config;
     if (config.mode === "off") {
         state.visible = false;
         state.zone = null;
+        state.selector = null;
+        state.selectorHover = -1;
         return state;
     }
 
-    var inBand = config.mode === "always" || sample.y <= config.topBandPx;
-    if (!inBand) {
-        state.visible = false;
+    var layouts = config.layouts || [];
+    var rect = selectorRect(sample.areaW, layouts.length);
+    state.selector = rect;
+    if (!state.activeLayoutId)
+        state.activeLayoutId = config.defaultLayoutId || (layouts[0] ? layouts[0].id : "");
+
+    var hover = rect ? hitSelector(rect, sample.x, sample.y) : -1;
+    state.selectorHover = hover;
+    if (hover >= 0) {
+        state.activeLayoutId = layouts[hover].id;
+        state.visible = true;
         state.zone = null;
-        state.bandEnteredAt = null;
         return state;
     }
 
-    var now = sample.time || 0;
-    if (state.bandEnteredAt === null)
-        state.bandEnteredAt = now;
-    state.visible = now - state.bandEnteredAt >= (config.showDelayMs || 0);
-    state.zone = state.visible ? hitTestPixels(sample.zones || [], sample.x, sample.y, sample.areaW, sample.areaH) : null;
+    var layout = activeLayout(state);
+    var zones = layout ? layout.zones : (sample.zones || []);
+    state.visible = true;
+    state.zone = hitTestPixels(zones, sample.x, sample.y, sample.areaW, sample.areaH);
     return state;
 }
 
@@ -862,6 +942,10 @@ if (typeof module !== "undefined" && module.exports) {
         planSnapToZone: planSnapToZone,
         shellQuote: shellQuote,
         buildScript: buildScript,
+        SELECTOR: SELECTOR,
+        selectorRect: selectorRect,
+        hitSelector: hitSelector,
+        activeLayout: activeLayout,
         defaultDragConfig: defaultDragConfig,
         newDragState: newDragState,
         updateDrag: updateDrag,

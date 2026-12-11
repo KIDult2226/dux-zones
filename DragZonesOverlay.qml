@@ -18,6 +18,8 @@ Item {
     property var zones: []
     property var activeZone: null
     property string layoutName: ""
+    property var selector: null
+    property var selectorItems: []
     property real surfaceAlpha: 0.16
 
     PanelWindow {
@@ -98,6 +100,74 @@ Item {
                     font.pixelSize: Theme.fontSizeLarge
                     font.weight: Font.DemiBold
                     color: Theme.surfaceText
+                }
+            }
+        }
+
+        // FancyZones-style layout picker: appears at the top centre only while
+        // a window is being dragged. The pointer is tracked through the
+        // compositor's InteractiveMove events, so these thumbnails never steal
+        // input and work even though the drag owns the pointer.
+        Rectangle {
+            id: selectorStrip
+
+            visible: root.shown && root.selector !== null
+            x: root.selector ? root.selector.x : 0
+            y: root.selector ? root.selector.y : 0
+            width: root.selector ? root.selector.w : 0
+            height: root.selector ? root.selector.h : 0
+            radius: 10
+            color: Qt.alpha(Theme.surfaceContainer, 0.95)
+            border.width: 1
+            border.color: Qt.alpha(Theme.outline, 0.45)
+
+            Repeater {
+                model: root.selector ? root.selectorItems : []
+
+                delegate: Item {
+                    id: thumb
+
+                    required property var modelData
+                    required property int index
+                    readonly property real inset: 3
+
+                    x: root.selector.pad + index * (root.selector.thumbW + root.selector.gap)
+                    y: root.selector.pad
+                    width: root.selector.thumbW
+                    height: root.selector.thumbH
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 6
+                        color: thumb.modelData.hovered
+                            ? Theme.primary
+                            : Qt.alpha(Theme.surfaceText, 0.08)
+                        border.width: thumb.modelData.hovered ? 0 : 1
+                        border.color: Qt.alpha(Theme.outline, 0.35)
+
+                        Behavior on color {
+                            ColorAnimation {
+                                duration: 80
+                            }
+                        }
+                    }
+
+                    Repeater {
+                        model: thumb.modelData.zones
+
+                        delegate: Rectangle {
+                            required property var modelData
+
+                            x: thumb.inset + modelData.x * (thumb.width - thumb.inset * 2)
+                            y: thumb.inset + modelData.y * (thumb.height - thumb.inset * 2)
+                            width: Math.max(2, modelData.w * (thumb.width - thumb.inset * 2) - 1)
+                            height: Math.max(2, modelData.h * (thumb.height - thumb.inset * 2) - 1)
+                            radius: 2
+                            color: thumb.modelData.hovered
+                                ? Qt.alpha(Theme.primaryText, 0.75)
+                                : Qt.alpha(Theme.surfaceText, 0.35)
+                        }
+                    }
                 }
             }
         }
