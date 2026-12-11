@@ -41,8 +41,11 @@ PluginComponent {
     })
 
     // Per-output drag state and overlay visuals, kept in one place so the
-    // Repeater delegates stay dumb.
+    // Repeater delegates stay dumb. The engine state is separate: it is not
+    // bound to any delegate, so publishing it would re-evaluate the overlay
+    // with a half-built object and log spurious undefined warnings.
     property var dragStates: ({})
+    property var dragEngines: ({})
     property string pickerScreen: ""
     property var pickerAnchor: ({ x: 0, y: 0, w: 0, h: 0 })
     property int pickerWindowId: -1
@@ -114,11 +117,45 @@ PluginComponent {
         root.log.info("applied", plan.actions.length, "niri actions");
     }
 
+    // niri inserts the dragged tile (with the column width it had while
+    // dragging) synchronously before it emits InteractiveMove "end". Building
+    // the plan from that stale window list made our structural moves fight the
+    // drop, and niri's own width won. Waiting one short tick lets the window
+    // list reflect the post-drop layout, then the plan (whose width steps run
+    // last) is the only thing that decides column widths.
+    property var pendingSnap: null
+
+    Timer {
+        id: snapDelay
+
+        interval: 80
+        repeat: false
+        onTriggered: root.runPendingSnap()
+    }
+
     function snap(windowId, output, layout, zone) {
-        const workspaceId = root.workspaceIdForWindow(windowId) ?? root.activeWorkspaceForOutput(output);
+        root.pendingSnap = {
+            windowId: windowId,
+            output: output,
+            layoutId: layout ? layout.id : "",
+            layout: layout,
+            zone: zone
+        };
+        snapDelay.restart();
+    }
+
+    function runPendingSnap() {
+        const pending = root.pendingSnap;
+        root.pendingSnap = null;
+        if (!pending)
+            return;
+        const layout = Engine.layoutById(root.config, pending.layoutId) || pending.layout;
+        if (!layout)
+            return;
+        const workspaceId = root.workspaceIdForWindow(pending.windowId) ?? root.activeWorkspaceForOutput(pending.output);
         const windows = root.windowsForWorkspace(workspaceId);
-        const screen = root.screenByName(output);
-        const plan = Engine.planSnapToZone(windows, windowId, layout, zone, {
+        const screen = root.screenByName(pending.output);
+        const plan = Engine.planSnapToZone(windows, pending.windowId, layout, pending.zone, {
             floatingPolicy: root.config.floatingPolicy,
             areaW: screen ? screen.width : 0,
             areaH: screen ? screen.height : 0
@@ -189,7 +226,6 @@ PluginComponent {
         const next = Object.assign({}, root.dragStates);
         const layouts = (state.config && state.config.layouts) || [];
         next[output] = {
-            engine: state,
             shown: state.visible,
             zones: zones,
             activeZone: activeZone,
@@ -207,17 +243,39 @@ PluginComponent {
         root.dragStates = next;
     }
 
+    // Only the output the pointer is currently over may show a selector /
+    // zone overlay. Without this, dragging across outputs left the old
+    // output's overlay on screen forever (no further events arrive for it).
+    function hideOtherOutputs(currentOutput) {
+        let changed = false;
+        const next = Object.assign({}, root.dragStates);
+        for (const name in next) {
+            if (name === currentOutput || !next[name].shown)
+                continue;
+            next[name] = Object.assign({}, next[name], {
+                shown: false,
+                zones: [],
+                activeZone: null,
+                selectorZone: null
+            });
+            changed = true;
+        }
+        if (changed)
+            root.dragStates = next;
+    }
+
     function handleMove(payload) {
         const output = String(payload.output || "");
         if (!output || !root.niriAvailable)
             return;
+        root.hideOtherOutputs(output);
 
         const screen = root.screenByName(output);
         const layouts = root.selectorLayouts(output);
         const defaultLayout = root.layoutFor(output);
         const phase = String(payload.phase || "update");
 
-        let state = root.dragStates[output] && root.dragStates[output].engine;
+        let state = root.dragEngines[output];
         if (!state || phase === "begin") {
             state = Engine.newDragState({
                 mode: root.mode,
@@ -239,9 +297,9 @@ PluginComponent {
         const zones = active ? active.zones : [];
         const layout = Engine.layoutById(root.config, activeId) || defaultLayout;
 
-        const store = Object.assign({}, root.dragStates);
-        store[output] = Object.assign({}, store[output], { engine: state });
-        root.dragStates = store;
+        const engines = Object.assign({}, root.dragEngines);
+        engines[output] = state;
+        root.dragEngines = engines;
         root.publish(output, state, layout, zones, state.zone);
 
         if (phase === "end") {
@@ -249,6 +307,9 @@ PluginComponent {
             if (zone && Number(payload.window_id) >= 0)
                 root.snap(payload.window_id, output, layout, zone);
             root.publish(output, state, layout, zones, null);
+            const cleared = Object.assign({}, root.dragEngines);
+            delete cleared[output];
+            root.dragEngines = cleared;
         }
     }
 

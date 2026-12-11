@@ -540,3 +540,18 @@ test("the first column group is merged after the split too", () => {
     assert.ok(actions.includes("set-window-height --id 1 50.00%"));
     assert.ok(actions.includes("set-window-height --id 3 50.00%"));
 });
+
+test("widths are applied after every structural move (niri's drop width loses)", () => {
+    const windows = [win(1, 0, 0), win(2, 0, 1), win(3, 0, 2)];
+    const layout = E.findPreset("quad");
+    const plan = E.planSnapToZone(windows, 3, layout, { col: 1, row: 1 }, {});
+    const actions = plan.actions;
+    const lastStructural = actions.reduce((last, action, index) => {
+        const name = action[0];
+        return ["expel-window-from-column", "move-column-to-first", "consume-window-into-column", "move-window-to-tiling"].includes(name)
+            ? index
+            : last;
+    }, -1);
+    const lastWidth = actions.reduce((last, action, index) => action[0] === "set-column-width" ? index : last, -1);
+    assert.ok(lastWidth > lastStructural, "set-column-width must run after the drop's structural moves");
+});
