@@ -131,7 +131,9 @@ test("snapping a window puts it in the requested zone slot", () => {
 
 test("snapping clamps to the last available column and row", () => {
     const windows = [win(1, 0, 0), win(2, 0, 1)];
-    const plan = E.planSnapToZone(windows, 2, E.findPreset("ide"), { col: 2, row: 2 });
+    const plan = E.planSnapToZone(windows, 2, E.findPreset("ide"), { col: 2, row: 2 }, {
+        sparseZonesPolicy: "tile"
+    });
     assert.equal(plan.error, "");
     assert.ok(plan.zone.col <= 1);
     assert.ok(plan.zone.row <= 1);
@@ -483,8 +485,16 @@ test("a single window snapped to a half-width zone keeps the preset width", () =
     assert.deepEqual(left.widths, [50]);
     assert.deepEqual(left.counts, [1]);
 
-    const right = E.planSnapToZone([win(1, 0, 0)], 1, layout, { col: 1, row: 0 });
-    assert.ok(right.actions.map(a => a.join(" ")).includes("set-column-width 50.00%"));
+    // The right half of a two-column layout needs an empty column to its left,
+    // which niri cannot express; the sparse policy floats it into place.
+    const right = E.planSnapToZone([win(1, 0, 0)], 1, layout, { col: 1, row: 0 }, {
+        areaW: 1280,
+        areaH: 800
+    });
+    const rightActions = right.actions.map(a => a.join(" "));
+    assert.equal(right.floating, true);
+    assert.ok(rightActions.includes("set-window-width --id 1 640"), rightActions.join("\n"));
+    assert.ok(rightActions.includes("move-floating-window --id 1 -x 640 -y 0"));
 });
 
 test("keep-floating reports instead of emitting invalid actions", () => {
@@ -544,7 +554,9 @@ test("the first column group is merged after the split too", () => {
 test("widths are applied after every structural move (niri's drop width loses)", () => {
     const windows = [win(1, 0, 0), win(2, 0, 1), win(3, 0, 2)];
     const layout = E.findPreset("quad");
-    const plan = E.planSnapToZone(windows, 3, layout, { col: 1, row: 1 }, {});
+    const plan = E.planSnapToZone(windows, 3, layout, { col: 1, row: 1 }, {
+        sparseZonesPolicy: "tile"
+    });
     const actions = plan.actions;
     const lastStructural = actions.reduce((last, action, index) => {
         const name = action[0];
@@ -554,4 +566,44 @@ test("widths are applied after every structural move (niri's drop width loses)",
     }, -1);
     const lastWidth = actions.reduce((last, action, index) => action[0] === "set-column-width" ? index : last, -1);
     assert.ok(lastWidth > lastStructural, "set-column-width must run after the drop's structural moves");
+});
+
+test("a lone window dragged to a right column is floated into that exact zone", () => {
+    const windows = [win(1, 0, 0)];
+    const plan = E.planSnapToZone(windows, 1, E.findPreset("right-main"), { col: 1, row: 0 }, {
+        areaW: 1280,
+        areaH: 800
+    });
+    assert.equal(plan.floating, true);
+    const actions = plan.actions.map(a => a.join(" "));
+    assert.ok(actions.some(a => a.startsWith("move-window-to-floating")));
+    // right-main: 33.33% / 66.67%, so x = 426.6 -> 427 and w = 853.
+    assert.ok(actions.includes("set-window-width --id 1 853"));
+    assert.ok(actions.includes("set-window-height --id 1 800"));
+    assert.ok(actions.includes("move-floating-window --id 1 -x 427 -y 0"));
+});
+
+test("sparseZonesPolicy=tile keeps the old best-effort tiling", () => {
+    const windows = [win(1, 0, 0)];
+    const plan = E.planSnapToZone(windows, 1, E.findPreset("right-main"), { col: 1, row: 0 }, {
+        areaW: 1280,
+        areaH: 800,
+        sparseZonesPolicy: "tile"
+    });
+    assert.notEqual(plan.floating, true);
+    const names = plan.actions.map(a => a[0]);
+    assert.ok(names.includes("set-column-width"));
+    assert.ok(!names.includes("move-window-to-floating"));
+    assert.equal(plan.widths[0], 33.33);
+});
+
+test("with enough windows the right column still tiles normally", () => {
+    const windows = [win(1, 0, 0), win(2, 0, 1)];
+    const plan = E.planSnapToZone(windows, 2, E.findPreset("right-main"), { col: 1, row: 0 }, {
+        areaW: 1280,
+        areaH: 800
+    });
+    assert.notEqual(plan.floating, true);
+    const setWidth = plan.actions.filter(a => a[0] === "set-column-width").map(a => a[1]);
+    assert.deepEqual(setWidth, ["33.33%", "66.67%"]);
 });

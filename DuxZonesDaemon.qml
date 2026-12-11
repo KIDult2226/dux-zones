@@ -37,6 +37,7 @@ PluginComponent {
         landscapePresets: pluginData.landscapePresets || [],
         portraitPresets: pluginData.portraitPresets || [],
         floatingPolicy: pluginData.floatingPolicy || "tile",
+        sparseZonesPolicy: pluginData.sparseZonesPolicy || "float",
         displayLayouts: root.displayLayouts()
     })
 
@@ -157,6 +158,7 @@ PluginComponent {
         const screen = root.screenByName(pending.output);
         const plan = Engine.planSnapToZone(windows, pending.windowId, layout, pending.zone, {
             floatingPolicy: root.config.floatingPolicy,
+            sparseZonesPolicy: root.config.sparseZonesPolicy,
             areaW: screen ? screen.width : 0,
             areaH: screen ? screen.height : 0
         });

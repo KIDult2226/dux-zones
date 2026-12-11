@@ -335,6 +335,11 @@ function sortedWindows(windows) {
 }
 
 var FLOATING_POLICIES = ["tile", "keep-floating"];
+// What to do when the requested zone needs more columns/rows than there are
+// windows: niri packs columns from the left and has no empty columns, so a
+// lone window can never tile at the right edge. "float" places it exactly in
+// the zone; "tile" keeps the old best-effort tiling (left-packed).
+var SPARSE_POLICIES = ["float", "tile"];
 
 // What a plan does with floating windows. `tile` (the default) lets them join
 // the tiling layout, `keep-floating` leaves them floating and moves them by
@@ -342,6 +347,11 @@ var FLOATING_POLICIES = ["tile", "keep-floating"];
 function floatingPolicy(options) {
     options = options || {};
     return options.floatingPolicy === "keep-floating" ? "keep-floating" : "tile";
+}
+
+function sparsePolicy(options) {
+    options = options || {};
+    return options.sparseZonesPolicy === "tile" ? "tile" : "float";
 }
 
 function sameWindowId(a, b) {
@@ -633,6 +643,58 @@ function planKeepFloatingSnap(windows, windowId, layout, zone, options) {
     };
 }
 
+// Exact placement for zones the tiling layout cannot express (the requested
+// column/row needs more windows than exist). The window is floated and moved
+// to the zone's pixel rectangle, so a single window dragged to the right half
+// actually stays on the right half.
+function planFloatSnapToZone(windows, windowId, layout, zone, options) {
+    var empty = { actions: [], counts: [], widths: [], heights: [], error: "" };
+    var areaW = Number(options.areaW);
+    var areaH = Number(options.areaH);
+    if (!(areaW > 0) || !(areaH > 0)) {
+        empty.error = "缺少输出尺寸，无法精确放置";
+        return empty;
+    }
+
+    var target = null;
+    var active = activeWindows(windows);
+    for (var i = 0; i < active.length; i++) {
+        if (sameWindowId(active[i].id, windowId)) {
+            target = active[i];
+            break;
+        }
+    }
+    if (!target) {
+        empty.error = "目标窗口不在当前工作区";
+        return empty;
+    }
+
+    var rect = zoneRectFor(layout, zone);
+    var id = String(target.id);
+    var x = Math.round(rect.x * areaW);
+    var y = Math.round(rect.y * areaH);
+    var w = Math.round(rect.w * areaW);
+    var h = Math.round(rect.h * areaH);
+
+    var actions = [["focus-window", "--id", id]];
+    if (!target.is_floating)
+        actions.push(["move-window-to-floating", "--id", id]);
+    actions.push(["set-window-width", "--id", id, String(w)]);
+    actions.push(["set-window-height", "--id", id, String(h)]);
+    actions.push(["move-floating-window", "--id", id, "-x", String(x), "-y", String(y)]);
+    actions.push(["focus-window", "--id", String(options.restoreFocus === true && options.previousWindowId !== undefined ? options.previousWindowId : id)]);
+
+    return {
+        actions: actions,
+        counts: [],
+        widths: [rect.w * 100],
+        heights: [rect.h * 100],
+        error: "",
+        floating: true,
+        zone: { col: rect.col, row: rect.row }
+    };
+}
+
 // Snaps one window into the zone at (col, row): the requested window takes
 // that slot, the others keep their relative order around it.
 function planSnapToZone(windows, windowId, layout, zone, options) {
@@ -651,6 +713,12 @@ function planSnapToZone(windows, windowId, layout, zone, options) {
         return { actions: [], error: "目标窗口不在当前工作区" };
 
     var counts = slotCounts(layout, n);
+    var wantedCol = Math.max(0, Math.min(zone.col | 0, layout.columns.length - 1));
+    var wantedRow = Math.max(0, zone.row | 0);
+    var reachable = wantedCol < counts.length && wantedRow < counts[wantedCol];
+    if (!reachable && sparsePolicy(options) === "float")
+        return planFloatSnapToZone(windows, windowId, layout, { col: wantedCol, row: wantedRow }, options);
+
     var col = Math.max(0, Math.min(zone.col, counts.length - 1));
     var row = Math.max(0, Math.min(zone.row, counts[col] - 1));
 
@@ -972,6 +1040,9 @@ if (typeof module !== "undefined" && module.exports) {
         PRESETS: PRESETS,
         TRIGGER_MODES: TRIGGER_MODES,
         FLOATING_POLICIES: FLOATING_POLICIES,
+        SPARSE_POLICIES: SPARSE_POLICIES,
+        sparsePolicy: sparsePolicy,
+        planFloatSnapToZone: planFloatSnapToZone,
         clone: clone,
         findPreset: findPreset,
         allLayouts: allLayouts,

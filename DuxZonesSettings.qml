@@ -227,6 +227,17 @@ PluginSettings {
         }
 
         SelectionSetting {
+            settingKey: "sparseZonesPolicy"
+            label: "窗口不够填满布局时"
+            description: "niri 的平铺列从左边开始排列，也没有空列。若拖动的窗口要放进右侧/下方的格子、但左侧/上方没有足够窗口占位，平铺无法表达该位置。默认“浮动精确放置”会把窗口浮起并放到格子对应的像素区域；选“尽力平铺”则沿用旧行为（按目标列宽度左对齐）。"
+            options: [
+                { label: "浮动精确放置（推荐）", value: "float" },
+                { label: "尽力平铺（左对齐）", value: "tile" }
+            ]
+            defaultValue: "float"
+        }
+
+        SelectionSetting {
             settingKey: "mode"
             label: "拖动窗口时的覆层"
             description: "拖动窗口时，屏幕上方中部出现布局选择条；指针移到哪个缩略图，就用哪个布局的格子来吸附。与 FancyZones / KZones 相同，不再依赖鼠标悬停顶部触发。"
