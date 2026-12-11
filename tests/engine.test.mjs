@@ -165,7 +165,7 @@ test("off disables the overlay, selector shows it while dragging", () => {
         { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) },
         { id: "quad", name: "Quad", zones: E.zoneRects(E.findPreset("quad"), { gap: 0 }) }
     ];
-    const state = E.newDragState({ mode: "selector", layouts, defaultLayoutId: "dual" });
+    const state = E.newDragState({ mode: "selector", showGrid: true, layouts, defaultLayoutId: "dual" });
     E.updateDrag(state, { ...area, x: 500, y: 400 });
     assert.equal(state.visible, true);
     assert.equal(state.activeLayoutId, "dual");
@@ -179,17 +179,17 @@ test("hovering a thumbnail switches the layout and clears the zone", () => {
         { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) },
         { id: "quad", name: "Quad", zones: E.zoneRects(E.findPreset("quad"), { gap: 0 }) }
     ];
-    const state = E.newDragState({ mode: "selector", layouts, defaultLayoutId: "dual" });
+    const state = E.newDragState({ mode: "selector", showGrid: true, layouts, defaultLayoutId: "dual" });
     E.updateDrag(state, { ...area, x: 500, y: 400 });
 
     const rect = E.selectorRect(area.areaW, layouts.length);
     const second = rect.thumbs[1];
-    E.updateDrag(state, { ...area, x: second.x + 4, y: second.y + 4 });
+    E.updateDrag(state, { ...area, x: second.x + 1, y: second.y + 1 });
     assert.equal(state.selectorHover, 1);
     assert.equal(state.activeLayoutId, "quad");
-    assert.equal(state.zone, null, "pointer over a thumbnail must not snap to a zone");
+    assert.equal(state.zone, null, "thumbnail padding is not a zone");
 
-    // Back over the zones: now hit-tested against the quad layout.
+    // Back over the full-screen grid: now hit-tested against the quad layout.
     E.updateDrag(state, { ...area, x: 100, y: 400 });
     assert.ok(state.zone);
     assert.equal(state.zone.col, 0);
@@ -201,8 +201,8 @@ test("hovering a thumbnail switches the layout and clears the zone", () => {
 
 test("selector geometry is centred, uses thumbnails, and misses the padding", () => {
     const rect = E.selectorRect(1000, 5);
-    assert.equal(rect.w, 5 * 56 + 4 * 8 + 20);
-    assert.equal(rect.h, 60);
+    assert.equal(rect.w, 5 * 64 + 4 * 8 + 20);
+    assert.equal(rect.h, 68);
     assert.equal(rect.x, Math.round((1000 - rect.w) / 2));
     assert.equal(rect.thumbs.length, 5);
     assert.equal(E.hitSelector(rect, rect.x + 2, rect.y + 2), -1);
@@ -213,6 +213,45 @@ test("selector geometry is centred, uses thumbnails, and misses the padding", ()
     assert.equal(E.selectorRect(1000, -1), null);
     assert.equal(rect.thumbs[0].x, rect.x + rect.pad);
     assert.equal(rect.thumbs[1].x, rect.thumbs[0].x + rect.thumbW + rect.gap);
+});
+
+test("a mini cell in the strip picks layout and zone in one move", () => {
+    const area = { areaW: 1280, areaH: 800 };
+    const layouts = [
+        { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) },
+        { id: "quad", name: "Quad", zones: E.zoneRects(E.findPreset("quad"), { gap: 0 }) }
+    ];
+    const rect = E.selectorRect(area.areaW, layouts.length);
+    const quadZones = layouts[1].zones;
+    const target = quadZones.find(zone => zone.col === 1 && zone.row === 1);
+    const cell = E.selectorCellRect(rect, 1, target);
+    const state = E.newDragState({ mode: "selector", showGrid: false, layouts, defaultLayoutId: "dual" });
+
+    E.updateDrag(state, { ...area, x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 });
+    assert.equal(state.activeLayoutId, "quad");
+    assert.deepEqual(state.selectorZone, { col: 1, row: 1 });
+    assert.ok(state.zone);
+
+    const zone = E.endDrag(state);
+    assert.equal(zone.col, 1);
+    assert.equal(zone.row, 1);
+});
+
+test("with the full-screen grid off, only strip cells can snap", () => {
+    const area = { areaW: 1280, areaH: 800 };
+    const layouts = [
+        { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) }
+    ];
+    const off = E.newDragState({ mode: "selector", showGrid: false, layouts, defaultLayoutId: "dual" });
+    E.updateDrag(off, { ...area, x: 300, y: 400 });
+    assert.equal(off.visible, true, "the strip stays available during the drag");
+    assert.equal(off.zone, null);
+    assert.equal(E.endDrag(off), null);
+
+    const on = E.newDragState({ mode: "selector", showGrid: true, layouts, defaultLayoutId: "dual" });
+    E.updateDrag(on, { ...area, x: 300, y: 400 });
+    assert.ok(on.zone);
+    assert.equal(on.zone.col, 0);
 });
 
 test("default layout selection follows display, then orientation", () => {

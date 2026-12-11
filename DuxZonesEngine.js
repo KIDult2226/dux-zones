@@ -735,17 +735,23 @@ var TRIGGER_MODES = ["selector", "off"];
 // Geometry shared by the drag selector strip, the daemon and the tests: the
 // strip is centred on the output, one thumbnail per offered layout.
 var SELECTOR = {
-    thumbW: 56,
-    thumbH: 40,
+    thumbW: 64,
+    thumbH: 48,
     gap: 8,
     pad: 10,
     top: 12,
-    radius: 10
+    radius: 10,
+    // Inset of the mini zone grid inside a thumbnail; shared with the QML so
+    // the pointer hit-test and the drawing agree pixel for pixel.
+    thumbInset: 4
 };
 
 function defaultDragConfig() {
     return {
         mode: "selector",
+        // Full-screen zone grid while dragging. Off by default: the layout
+        // selector is the primary surface and choosing a cell there is enough.
+        showGrid: false,
         layouts: [],
         defaultLayoutId: ""
     };
@@ -758,6 +764,7 @@ function newDragState(config) {
         zone: null,
         activeLayoutId: "",
         selectorHover: -1,
+        selectorZone: null,
         selector: null
     };
 }
@@ -809,6 +816,38 @@ function hitSelector(rect, px, py) {
     return -1;
 }
 
+// Pixel rectangle of one zone cell inside a thumbnail, in output coordinates.
+function selectorCellRect(rect, layoutIndex, zone) {
+    if (!rect || !zone || layoutIndex < 0 || layoutIndex >= rect.thumbs.length)
+        return null;
+    var thumb = rect.thumbs[layoutIndex];
+    var inset = SELECTOR.thumbInset;
+    var innerW = thumb.w - inset * 2;
+    var innerH = thumb.h - inset * 2;
+    return {
+        x: thumb.x + inset + zone.x * innerW,
+        y: thumb.y + inset + zone.y * innerH,
+        w: Math.max(1, zone.w * innerW),
+        h: Math.max(1, zone.h * innerH)
+    };
+}
+
+// Zone under the pointer inside a thumbnail, or null. This is what makes a
+// single move onto a mini cell enough to pick both layout and zone.
+function selectorCellAt(rect, layouts, layoutIndex, px, py) {
+    if (!rect || !layouts || layoutIndex < 0 || layoutIndex >= layouts.length)
+        return null;
+    var zones = layouts[layoutIndex].zones || [];
+    for (var i = 0; i < zones.length; i++) {
+        var cell = selectorCellRect(rect, layoutIndex, zones[i]);
+        if (!cell)
+            continue;
+        if (px >= cell.x && px <= cell.x + cell.w && py >= cell.y && py <= cell.y + cell.h)
+            return zones[i];
+    }
+    return null;
+}
+
 function activeLayout(state) {
     var layouts = (state.config && state.config.layouts) || [];
     var id = state.activeLayoutId || (state.config && state.config.defaultLayoutId) || "";
@@ -842,8 +881,21 @@ function updateDrag(state, sample) {
 
     var hover = rect ? hitSelector(rect, sample.x, sample.y) : -1;
     state.selectorHover = hover;
+    state.selectorZone = null;
     if (hover >= 0) {
         state.activeLayoutId = layouts[hover].id;
+        state.visible = true;
+        var cell = selectorCellAt(rect, layouts, hover, sample.x, sample.y);
+        if (cell) {
+            state.selectorZone = { col: cell.col, row: cell.row };
+            state.zone = cell;
+        } else {
+            state.zone = null;
+        }
+        return state;
+    }
+
+    if (!config.showGrid) {
         state.visible = true;
         state.zone = null;
         return state;
@@ -945,6 +997,8 @@ if (typeof module !== "undefined" && module.exports) {
         SELECTOR: SELECTOR,
         selectorRect: selectorRect,
         hitSelector: hitSelector,
+        selectorCellRect: selectorCellRect,
+        selectorCellAt: selectorCellAt,
         activeLayout: activeLayout,
         defaultDragConfig: defaultDragConfig,
         newDragState: newDragState,

@@ -19,8 +19,27 @@ Item {
     property var activeZone: null
     property string layoutName: ""
     property var selector: null
+    property var selectorZone: null
     property var selectorItems: []
+    property bool showGrid: false
+    // The strip keeps rendering while it scales/fades out.
+    property bool selectorVisible: false
     property real surfaceAlpha: 0.16
+
+    onShownChanged: {
+        if (root.shown) {
+            root.selectorVisible = true;
+        } else {
+            selectorExit.restart();
+        }
+    }
+
+    Timer {
+        id: selectorExit
+
+        interval: 150
+        onTriggered: if (!root.shown) root.selectorVisible = false
+    }
 
     PanelWindow {
         id: window
@@ -48,8 +67,8 @@ Item {
 
         Rectangle {
             anchors.fill: parent
-            color: Qt.rgba(0, 0, 0, root.shown ? 0.18 : 0)
-            opacity: root.shown ? 1 : 0
+            color: Qt.rgba(0, 0, 0, root.shown && root.showGrid ? 0.18 : 0)
+            opacity: root.shown && root.showGrid ? 1 : 0
             Behavior on opacity {
                 NumberAnimation {
                     duration: 120
@@ -59,7 +78,7 @@ Item {
         }
 
         Repeater {
-            model: root.shown ? root.zones : []
+            model: root.shown && root.showGrid ? root.zones : []
 
             delegate: Rectangle {
                 required property var modelData
@@ -111,7 +130,22 @@ Item {
         Rectangle {
             id: selectorStrip
 
-            visible: root.shown && root.selector !== null
+            visible: root.selectorVisible && root.selector !== null
+            opacity: root.selectorVisible ? 1 : 0
+            scale: root.selectorVisible ? 1 : 0.86
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: 140
+                    easing.type: Easing.OutCubic
+                }
+            }
+            Behavior on scale {
+                NumberAnimation {
+                    duration: 180
+                    easing.type: Easing.OutBack
+                    easing.overshoot: 1.15
+                }
+            }
             x: root.selector ? root.selector.x : 0
             y: root.selector ? root.selector.y : 0
             width: root.selector ? root.selector.w : 0
@@ -139,10 +173,10 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         radius: 6
-                        color: thumb.modelData.hovered
+                        color: thumb.modelData.active
                             ? Theme.primary
                             : Qt.alpha(Theme.surfaceText, 0.08)
-                        border.width: thumb.modelData.hovered ? 0 : 1
+                        border.width: thumb.modelData.active ? 0 : 1
                         border.color: Qt.alpha(Theme.outline, 0.35)
 
                         Behavior on color {
@@ -162,10 +196,23 @@ Item {
                             y: thumb.inset + modelData.y * (thumb.height - thumb.inset * 2)
                             width: Math.max(2, modelData.w * (thumb.width - thumb.inset * 2) - 1)
                             height: Math.max(2, modelData.h * (thumb.height - thumb.inset * 2) - 1)
+                            readonly property bool chosen: thumb.modelData.active
+                                && root.selectorZone !== null
+                                && root.selectorZone.col === modelData.col
+                                && root.selectorZone.row === modelData.row
+
                             radius: 2
-                            color: thumb.modelData.hovered
-                                ? Qt.alpha(Theme.primaryText, 0.75)
-                                : Qt.alpha(Theme.surfaceText, 0.35)
+                            color: chosen
+                                ? Theme.primaryText
+                                : thumb.modelData.active
+                                    ? Qt.alpha(Theme.primaryText, 0.4)
+                                    : Qt.alpha(Theme.surfaceText, 0.35)
+
+                            Behavior on color {
+                                ColorAnimation {
+                                    duration: 80
+                                }
+                            }
                         }
                     }
                 }
@@ -174,7 +221,7 @@ Item {
 
         // Corner hint keeps the gesture discoverable without a tutorial.
         Rectangle {
-            visible: root.shown && root.layoutName !== ""
+            visible: root.shown && root.showGrid && root.layoutName !== ""
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
             anchors.bottomMargin: 24

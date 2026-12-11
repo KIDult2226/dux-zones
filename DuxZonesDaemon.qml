@@ -19,6 +19,9 @@ PluginComponent {
     readonly property var log: Log.scoped("duxZones")
 
     readonly property string mode: pluginData.mode !== undefined ? pluginData.mode : "selector"
+    // Off by default: the pointer selects a layout cell directly in the strip,
+    // so the full-screen grid is optional rather than mandatory.
+    readonly property bool showGrid: pluginData.showGrid === true
     readonly property real overlayAlpha: {
         const raw = pluginData.overlayAlpha;
         if (raw === undefined)
@@ -164,6 +167,7 @@ PluginComponent {
             activeZone: null,
             layoutName: "",
             selector: null,
+            selectorZone: null,
             selectorItems: []
         };
     }
@@ -191,6 +195,7 @@ PluginComponent {
             activeZone: activeZone,
             layoutName: layout ? layout.name : "",
             selector: state.selector,
+            selectorZone: state.selectorZone,
             selectorItems: layouts.map((item, index) => ({
                 id: item.id,
                 name: item.name,
@@ -216,6 +221,7 @@ PluginComponent {
         if (!state || phase === "begin") {
             state = Engine.newDragState({
                 mode: root.mode,
+                showGrid: root.showGrid,
                 layouts: layouts,
                 defaultLayoutId: defaultLayout ? defaultLayout.id : ""
             });
@@ -285,7 +291,9 @@ PluginComponent {
                 activeZone: screenHost.overlayState.activeZone
                 layoutName: screenHost.overlayState.layoutName
                 selector: screenHost.overlayState.selector
+                selectorZone: screenHost.overlayState.selectorZone
                 selectorItems: screenHost.overlayState.selectorItems
+                showGrid: root.showGrid
                 surfaceAlpha: root.overlayAlpha
             }
         }

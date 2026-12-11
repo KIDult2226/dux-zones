@@ -219,6 +219,13 @@ PluginSettings {
             color: Theme.surfaceText
         }
 
+        ToggleSetting {
+            settingKey: "showGrid"
+            label: "拖动时显示整屏吸附格"
+            description: "关闭（默认）时只显示顶部布局选择条：指针直接移到缩略图里的小格上就完成布局+区域选择，松手吸附，不再出现覆盖整屏的格子。打开后额外显示整屏吸附格（旧行为）。"
+            defaultValue: false
+        }
+
         SelectionSetting {
             settingKey: "mode"
             label: "拖动窗口时的覆层"

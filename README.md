@@ -6,11 +6,13 @@ Dux Shell, wired to the compositor instead of to `/dev/input`.
 * **⊞ picker** — click the snap button of a Dux SSD titlebar and a zone grid
   opens anchored under it. Tap any cell to snap the window into that zone.
 * **Drag to zone** — drag a window by its titlebar and a FancyZones-style
-  layout strip appears at the top centre of that output. Move the pointer over
-  a thumbnail and the zone grid switches to that layout immediately; move over
-  a cell and it highlights. Releasing snaps the window into the highlighted
-  cell. The strip is driven by the compositor's `InteractiveMove` coordinates,
-  so it works without stealing pointer events from the drag.
+  layout strip animates in at the top centre of that output. Each thumbnail
+  draws its layout's cells; moving the pointer onto a mini cell picks that
+  layout *and* that zone in one move, and releasing snaps there. The
+  full-screen zone grid is optional (off by default) — when it is enabled the
+  strip stays and cells can also be picked from the grid. Everything follows
+  the compositor's `InteractiveMove` coordinates, so no pointer events are
+  taken from the drag.
 * **Bar pill** (optional) — shows the current layout code; click applies the
   layout to the focused workspace, right-click centres a single column.
 
