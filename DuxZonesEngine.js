@@ -666,16 +666,23 @@ function planFloatSnapToZone(windows, windowId, layout, zone, options) {
     var rect = zoneRectFor(layout, zone);
     var id = String(target.id);
 
-    // Proportions of the working area, not output pixels: niri resolves them
-    // against the area left over by exclusive zones, so the window lands
-    // inside the bar/dock band instead of on top of it (a pixel rect based on
-    // the full output would cover both).
+    // Match native tiling spacing exactly: niri lays a lone window out with
+    // one full gap against every working-area edge. Percentages are resolved
+    // by niri against the working area; the gaps are then applied as pixel
+    // adjustments, so no output size or exclusive-zone math is needed here.
+    var gap = options.zoneGapPx === undefined ? 12 : Math.max(0, Math.round(Number(options.zoneGapPx) || 0));
+
     var actions = [["focus-window", "--id", id]];
     if (!target.is_floating)
         actions.push(["move-window-to-floating", "--id", id]);
+    actions.push(["move-floating-window", "--id", id, "-x", percent(rect.x * 100), "-y", percent(rect.y * 100)]);
     actions.push(["set-window-width", "--id", id, percent(rect.w * 100)]);
     actions.push(["set-window-height", "--id", id, percent(rect.h * 100)]);
-    actions.push(["move-floating-window", "--id", id, "-x", percent(rect.x * 100), "-y", percent(rect.y * 100)]);
+    if (gap > 0) {
+        actions.push(["move-floating-window", "--id", id, "-x", "+" + gap, "-y", "+" + gap]);
+        actions.push(["set-window-width", "--id", id, "-" + gap * 2]);
+        actions.push(["set-window-height", "--id", id, "-" + gap * 2]);
+    }
     actions.push(["focus-window", "--id", String(options.restoreFocus === true && options.previousWindowId !== undefined ? options.previousWindowId : id)]);
 
     return {

@@ -226,6 +226,16 @@ PluginSettings {
             defaultValue: false
         }
 
+        SliderSetting {
+            settingKey: "zoneGapPx"
+            label: "吸附窗口间距"
+            description: "浮动精确放置时窗口与工作区边缘的间距（像素）。-1 = 自动跟随 DMS 生成的 niri 窗口间距（本机为 4），也可手动覆盖为任意值。"
+            minimum: -1
+            maximum: 40
+            defaultValue: -1
+            unit: "px"
+        }
+
         SelectionSetting {
             settingKey: "sparseZonesPolicy"
             label: "窗口不够填满布局时"

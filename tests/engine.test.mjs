@@ -487,11 +487,14 @@ test("a single window snapped to a half-width zone keeps the preset width", () =
 
     // The right half of a two-column layout needs an empty column to its left,
     // which niri cannot express; the sparse policy floats it into place.
-    const right = E.planSnapToZone([win(1, 0, 0)], 1, layout, { col: 1, row: 0 }, {});
+    const right = E.planSnapToZone([win(1, 0, 0)], 1, layout, { col: 1, row: 0 }, {
+        zoneGapPx: 4
+    });
     const rightActions = right.actions.map(a => a.join(" "));
     assert.equal(right.floating, true);
-    assert.ok(rightActions.includes("set-window-width --id 1 50.00%"), rightActions.join("\n"));
     assert.ok(rightActions.includes("move-floating-window --id 1 -x 50.00% -y 0.00%"));
+    assert.ok(rightActions.includes("set-window-width --id 1 50.00%"));
+    assert.ok(rightActions.includes("move-floating-window --id 1 -x +4 -y +4"));
 });
 
 test("keep-floating reports instead of emitting invalid actions", () => {
@@ -567,15 +570,20 @@ test("widths are applied after every structural move (niri's drop width loses)",
 
 test("a lone window dragged to a right column is floated into that exact zone", () => {
     const windows = [win(1, 0, 0)];
-    const plan = E.planSnapToZone(windows, 1, E.findPreset("right-main"), { col: 1, row: 0 }, {});
+    const plan = E.planSnapToZone(windows, 1, E.findPreset("right-main"), { col: 1, row: 0 }, {
+        zoneGapPx: 4
+    });
     assert.equal(plan.floating, true);
     const actions = plan.actions.map(a => a.join(" "));
     assert.ok(actions.some(a => a.startsWith("move-window-to-floating")));
-    // right-main: 33.33% / 66.67%. Proportions are resolved by niri against
-    // the working area, so exclusive zones (bar/dock) are respected.
+    // Right-main proportions, then niri's native outer gap (4px) as pixel
+    // adjustments, exactly like a lone native tile.
+    assert.ok(actions.includes("move-floating-window --id 1 -x 33.33% -y 0.00%"));
     assert.ok(actions.includes("set-window-width --id 1 66.67%"));
     assert.ok(actions.includes("set-window-height --id 1 100.00%"));
-    assert.ok(actions.includes("move-floating-window --id 1 -x 33.33% -y 0.00%"));
+    assert.ok(actions.includes("move-floating-window --id 1 -x +4 -y +4"));
+    assert.ok(actions.includes("set-window-width --id 1 -8"));
+    assert.ok(actions.includes("set-window-height --id 1 -8"));
 });
 
 test("sparseZonesPolicy=tile keeps the old best-effort tiling", () => {

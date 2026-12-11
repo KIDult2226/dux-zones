@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import qs.Common
 import qs.Services
 import qs.Modules.Plugins
 import "DuxZonesEngine.js" as Engine
@@ -22,6 +23,30 @@ PluginComponent {
     // Off by default: the pointer selects a layout cell directly in the strip,
     // so the full-screen grid is optional rather than mandatory.
     readonly property bool showGrid: pluginData.showGrid === true
+    // Floating snaps must use niri's own window gap to match native tiling.
+    // -1 (default) follows DMS's generated layout.kdl; an explicit setting
+    // wins, and 12 is the fallback when DMS does not manage gaps.
+    readonly property int dmsGapPx: {
+        if (typeof SettingsData === "undefined")
+            return -1;
+        const value = SettingsData.niriLayoutGapsOverride;
+        // -2: DMS leaves gaps to the user's own niri config, so we cannot
+        // derive them. Otherwise mirror NiriService's generated layout.kdl:
+        // explicit override, else the bar spacing with a 4px floor.
+        if (value === -2)
+            return -1;
+        if (value !== undefined && value !== null && value >= 0)
+            return value;
+        const bar = SettingsData.getPrimaryBarConfig ? SettingsData.getPrimaryBarConfig() : null;
+        const spacing = bar && bar.spacing !== undefined ? Number(bar.spacing) : 4;
+        return Math.max(4, isFinite(spacing) ? spacing : 4);
+    }
+    readonly property int zoneGapPxResolved: {
+        const raw = pluginData.zoneGapPx;
+        if (raw !== undefined && Number(raw) >= 0)
+            return Number(raw);
+        return root.dmsGapPx >= 0 ? root.dmsGapPx : 12;
+    }
     readonly property real overlayAlpha: {
         const raw = pluginData.overlayAlpha;
         if (raw === undefined)
@@ -38,6 +63,7 @@ PluginComponent {
         portraitPresets: pluginData.portraitPresets || [],
         floatingPolicy: pluginData.floatingPolicy || "tile",
         sparseZonesPolicy: pluginData.sparseZonesPolicy || "float",
+        zoneGapPx: root.zoneGapPxResolved,
         displayLayouts: root.displayLayouts()
     })
 
@@ -159,6 +185,7 @@ PluginComponent {
         const plan = Engine.planSnapToZone(windows, pending.windowId, layout, pending.zone, {
             floatingPolicy: root.config.floatingPolicy,
             sparseZonesPolicy: root.config.sparseZonesPolicy,
+            zoneGapPx: root.config.zoneGapPx,
             areaW: screen ? screen.width : 0,
             areaH: screen ? screen.height : 0
         });
@@ -383,6 +410,10 @@ PluginComponent {
 
         function state(): string {
             return JSON.stringify(root.dragStates);
+        }
+
+        function zoneGap(): string {
+            return String(root.zoneGapPxResolved);
         }
     }
 }
