@@ -73,6 +73,9 @@ PluginComponent {
     // with a half-built object and log spurious undefined warnings.
     property var dragStates: ({})
     property var dragEngines: ({})
+    // Outputs whose current drag ended in `cancel`. Late update/end events are
+    // ignored until a fresh `begin` re-arms the output.
+    property var cancelledOutputs: ({})
     property string pickerScreen: ""
     property var pickerAnchor: ({ x: 0, y: 0, w: 0, h: 0 })
     property int pickerWindowId: -1
@@ -170,6 +173,7 @@ PluginComponent {
 
     function requestSnap(windowId, output, layout, zone) {
         const gen = ++root.snapGeneration;
+        const id = "duxZones.snap." + gen;
         root.pendingSnap = {
             windowId: windowId,
             output: output,
@@ -177,7 +181,6 @@ PluginComponent {
             layout: layout,
             zone: zone
         };
-        const id = "duxZones.snap." + gen;
         Proc.runCommand(id, ["niri", "msg", "--json", "windows"], function (stdout, exitCode) {
             Qt.callLater(function () {
                 Proc.release(id);
@@ -326,31 +329,116 @@ PluginComponent {
             root.dragStates = next;
     }
 
+    function clearOutputState(output) {
+        const engines = Object.assign({}, root.dragEngines);
+        delete engines[output];
+        root.dragEngines = engines;
+        const states = Object.assign({}, root.dragStates);
+        delete states[output];
+        root.dragStates = states;
+    }
+
+    function invalidatePendingSnap(windowId, output) {
+        const pending = root.pendingSnap;
+        if (!pending)
+            return;
+        const hasWindow = windowId !== undefined && windowId !== null && Number(windowId) >= 0;
+        if (hasWindow && String(pending.windowId) !== String(windowId))
+            return;
+        if (!hasWindow && output !== undefined && pending.output !== output)
+            return;
+        root.pendingSnap = null;
+        root.snapGeneration++;
+    }
+
+    // `cancel` is a terminal state (Escape, grab loss, touch cancel). Hide the
+    // overlay, forget the engine, mark the output so a late update/end cannot
+    // revive it, and drop only the snapshot request that belongs to this drag.
+    function cancelDrag(output, windowId) {
+        const state = root.dragEngines[output];
+        if (state)
+            Engine.cancelDrag(state);
+        root.clearOutputState(output);
+
+        const marks = Object.assign({}, root.cancelledOutputs);
+        marks[output] = true;
+        root.cancelledOutputs = marks;
+
+        root.invalidatePendingSnap(windowId, output);
+    }
+
+    function windowStillExists(windowId) {
+        const windows = NiriService.windows || [];
+        for (let i = 0; i < windows.length; i++) {
+            if (String(windows[i].id) === String(windowId))
+                return true;
+        }
+        return false;
+    }
+
+    // WindowClosed during a drag: niri sends no InteractiveMove end for that
+    // window, so without this the overlay would stay until the next drag.
+    function cleanupClosedDrags() {
+        const outputs = Object.keys(root.dragEngines);
+        for (let i = 0; i < outputs.length; i++) {
+            const state = root.dragEngines[outputs[i]];
+            if (!state || state.windowId === undefined || state.windowId === null)
+                continue;
+            if (Number(state.windowId) >= 0 && !root.windowStillExists(state.windowId))
+                root.cancelDrag(outputs[i], state.windowId);
+        }
+        const pending = root.pendingSnap;
+        if (pending && pending.windowId !== undefined && pending.windowId !== null
+                && !root.windowStillExists(pending.windowId))
+            root.invalidatePendingSnap(pending.windowId);
+    }
+
     function handleMove(payload) {
         const output = String(payload.output || "");
         if (!output || !root.niriAvailable)
             return;
+
+        const phase = Engine.normalizePhase(payload.phase);
+
+        // A cancel never plans a snap and never asks for a snapshot. Handled
+        // before any state creation so no overlay can flash.
+        if (phase === "cancel") {
+            root.cancelDrag(output, payload.window_id);
+            return;
+        }
+
+        // A late update/end after a cancel must not recreate the overlay for
+        // the cancelled drag. Only a fresh begin re-arms the output.
+        if (phase !== "begin" && root.cancelledOutputs[output] && !root.dragEngines[output])
+            return;
+
         root.hideOtherOutputs(output);
 
         const screen = root.screenByName(output);
         const layouts = root.selectorLayouts(output);
         const defaultLayout = root.layoutFor(output);
-        const phase = String(payload.phase || "update");
+
+        let state = root.dragEngines[output];
+        if (phase !== "begin" && state && Engine.isStaleUpdate(state, payload.window_id))
+            return;
 
         if (phase === "begin") {
+            const marks = Object.assign({}, root.cancelledOutputs);
+            delete marks[output];
+            root.cancelledOutputs = marks;
             // A new drag supersedes any drop still waiting for its snapshot.
             root.snapGeneration++;
             root.pendingSnap = null;
         }
 
-        let state = root.dragEngines[output];
-        if (!state || phase === "begin") {
+        if (phase === "begin" || !state) {
             state = Engine.newDragState({
                 mode: root.mode,
                 showGrid: root.showGrid,
                 layouts: layouts,
                 defaultLayoutId: defaultLayout ? defaultLayout.id : ""
             });
+            state.windowId = Number(payload.window_id) >= 0 ? payload.window_id : -1;
         }
 
         Engine.updateDrag(state, {
@@ -390,6 +478,13 @@ PluginComponent {
 
         function onInteractiveMove(payload) {
             root.handleMove(payload);
+        }
+
+        // WindowClosed has no dedicated signal; the window list is the
+        // consumer-visible boundary. A drag whose window vanished is cleaned
+        // up here, as is a pending snapshot for a closed window.
+        function onWindowsChanged() {
+            root.cleanupClosedDrags();
         }
     }
 

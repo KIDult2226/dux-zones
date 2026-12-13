@@ -324,6 +324,38 @@ function slotCounts(layout, n) {
     return desired;
 }
 
+function cancelDrag(state) {
+    if (!state)
+        return;
+    state.visible = false;
+    state.zone = null;
+    state.selector = null;
+    state.selectorHover = -1;
+    state.selectorZone = null;
+}
+
+// niri sends the phase lower-case. Older builds only used begin/update/end;
+// `cancel` is a terminal state (pointer grab cancelled, Escape, touch cancel)
+// and must never produce a snap.
+function normalizePhase(phase) {
+    var value = String(phase || "").toLowerCase();
+    if (value === "begin" || value === "update" || value === "end" || value === "cancel")
+        return value;
+    return "update";
+}
+
+// A delayed update/end for a different window than the drag this output is
+// tracking belongs to an operation that was already replaced or cancelled.
+function isStaleUpdate(state, windowId) {
+    if (!state || state.windowId === undefined || state.windowId === null)
+        return false;
+    var current = Number(state.windowId);
+    var incoming = Number(windowId);
+    if (!isFinite(current) || !isFinite(incoming) || current < 0 || incoming < 0)
+        return false;
+    return current !== incoming;
+}
+
 function sortedWindows(windows) {
     var sorted = (windows || []).slice();
     sorted.sort(function (a, b) {
@@ -1089,6 +1121,9 @@ if (typeof module !== "undefined" && module.exports) {
         slotCounts: slotCounts,
         sortedWindows: sortedWindows,
         snapshotWorkspace: snapshotWorkspace,
+        cancelDrag: cancelDrag,
+        normalizePhase: normalizePhase,
+        isStaleUpdate: isStaleUpdate,
         tiledWindows: tiledWindows,
         floatingPolicy: floatingPolicy,
         planWindows: planWindows,

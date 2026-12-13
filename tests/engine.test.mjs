@@ -663,3 +663,59 @@ test("snapshotWorkspace never leaks windows from another workspace", () => {
     assert.ok(found.windows.every(w => w.workspace_id === 10));
 });
 
+// --- cancel is a terminal state --------------------------------------------
+
+test("normalizePhase lowercases cancel and keeps the known phases", () => {
+    assert.equal(E.normalizePhase("cancel"), "cancel");
+    assert.equal(E.normalizePhase("CANCEL"), "cancel");
+    assert.equal(E.normalizePhase("begin"), "begin");
+    assert.equal(E.normalizePhase("end"), "end");
+    assert.equal(E.normalizePhase(undefined), "update");
+    assert.equal(E.normalizePhase("something-else"), "update");
+});
+
+test("cancelDrag hides every overlay field and nothing else", () => {
+    const state = E.newDragState({ mode: "selector", showGrid: true });
+    state.visible = true;
+    state.zone = { col: 1, row: 0 };
+    state.selector = { x: 10, y: 10, w: 100, h: 100 };
+    state.selectorHover = 2;
+    state.selectorZone = { col: 0, row: 0 };
+    state.activeLayoutId = "right-main";
+
+    E.cancelDrag(state);
+
+    assert.equal(state.visible, false);
+    assert.equal(state.zone, null);
+    assert.equal(state.selector, null);
+    assert.equal(state.selectorHover, -1);
+    assert.equal(state.selectorZone, null);
+    // The drag configuration is reused by the next drag; cancel must not wipe it.
+    assert.equal(state.activeLayoutId, "right-main");
+    assert.ok(state.config);
+    assert.equal(E.cancelDrag(null), undefined);
+});
+
+test("isStaleUpdate rejects an event for another window", () => {
+    const state = E.newDragState({});
+    state.windowId = 5;
+    assert.equal(E.isStaleUpdate(state, 6), true);
+    assert.equal(E.isStaleUpdate(state, "6"), true);
+    assert.equal(E.isStaleUpdate(state, 5), false);
+    assert.equal(E.isStaleUpdate(state, "5"), false);
+    assert.equal(E.isStaleUpdate(state, -1), false);
+    assert.equal(E.isStaleUpdate(E.newDragState({}), 6), false);
+    assert.equal(E.isStaleUpdate(null, 6), false);
+});
+
+test("a cancelled drag's state cannot be turned into a snap plan", () => {
+    const state = E.newDragState({ mode: "selector", showGrid: true });
+    state.visible = true;
+    state.zone = { col: 1, row: 0 };
+    state.windowId = 5;
+    E.cancelDrag(state);
+    assert.equal(E.endDrag(state), null);
+    assert.equal(state.visible, false);
+});
+
+
