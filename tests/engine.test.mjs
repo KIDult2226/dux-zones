@@ -718,4 +718,15 @@ test("a cancelled drag's state cannot be turned into a snap plan", () => {
     assert.equal(state.visible, false);
 });
 
+test("moves follow the grabbed window across displays, not the last occupant of a display", () => {
+    const old = { windowId: 23, output: "DSI-1" };
+    assert.equal(E.routeDrag(old, "begin", 41, "DP-1"), "begin");
+    const current = { windowId: 41, output: "DP-1" };
+    assert.equal(E.routeDrag(current, "cancel", 23, "DP-1"), "ignore");
+    assert.equal(E.routeDrag(current, "update", 41, "DSI-1"), "cross");
+    assert.equal(E.routeDrag(current, "end", 41, "DSI-1"), "cross");
+    assert.equal(E.routeDrag(current, "cancel", 41, "DSI-1"), "cancel");
+    assert.equal(E.routeDrag(null, "update", 41, "DP-1"), "ignore");
+    assert.equal(E.routeDrag(null, "end", 41, "DSI-1"), "ignore");
+});
 

@@ -67,15 +67,9 @@ PluginComponent {
         displayLayouts: root.displayLayouts()
     })
 
-    // Per-output drag state and overlay visuals, kept in one place so the
-    // Repeater delegates stay dumb. The engine state is separate: it is not
-    // bound to any delegate, so publishing it would re-evaluate the overlay
-    // with a half-built object and log spurious undefined warnings.
+    // niri has one move grab. A monitor crossing changes the geometry, not the grab.
+    property var drag: null
     property var dragStates: ({})
-    property var dragEngines: ({})
-    // Outputs whose current drag ended in `cancel`. Late update/end events are
-    // ignored until a fresh `begin` re-arms the output.
-    property var cancelledOutputs: ({})
     property string pickerScreen: ""
     property var pickerAnchor: ({ x: 0, y: 0, w: 0, h: 0 })
     property int pickerWindowId: -1
@@ -207,10 +201,10 @@ PluginComponent {
         const affected = Engine.snapshotWorkspace(snapshot, pending.windowId);
         if (!affected)
             return;
-        // The window can cross outputs during the drag. Trust the snapshot's
-        // workspace -> output mapping, not the output the drag started on.
+        // The end event uses the committed output. Never apply its geometry to
+        // another monitor if the window moved again while the query was in flight.
         const output = root.outputForWorkspace(affected.workspaceId);
-        if (!output)
+        if (!output || output !== pending.output)
             return;
         const screen = root.screenByName(output);
         if (!screen)
@@ -288,7 +282,7 @@ PluginComponent {
     }
 
     function publish(output, state, layout, zones, activeZone) {
-        const next = Object.assign({}, root.dragStates);
+        const next = {};
         const layouts = (state.config && state.config.layouts) || [];
         next[output] = {
             shown: state.visible,
@@ -308,63 +302,9 @@ PluginComponent {
         root.dragStates = next;
     }
 
-    // Only the output the pointer is currently over may show a selector /
-    // zone overlay. Without this, dragging across outputs left the old
-    // output's overlay on screen forever (no further events arrive for it).
-    function hideOtherOutputs(currentOutput) {
-        let changed = false;
-        const next = Object.assign({}, root.dragStates);
-        for (const name in next) {
-            if (name === currentOutput || !next[name].shown)
-                continue;
-            next[name] = Object.assign({}, next[name], {
-                shown: false,
-                zones: [],
-                activeZone: null,
-                selectorZone: null
-            });
-            changed = true;
-        }
-        if (changed)
-            root.dragStates = next;
-    }
-
-    function clearOutputState(output) {
-        const engines = Object.assign({}, root.dragEngines);
-        delete engines[output];
-        root.dragEngines = engines;
-        const states = Object.assign({}, root.dragStates);
-        delete states[output];
-        root.dragStates = states;
-    }
-
-    function invalidatePendingSnap(windowId, output) {
-        const pending = root.pendingSnap;
-        if (!pending)
-            return;
-        const hasWindow = windowId !== undefined && windowId !== null && Number(windowId) >= 0;
-        if (hasWindow && String(pending.windowId) !== String(windowId))
-            return;
-        if (!hasWindow && output !== undefined && pending.output !== output)
-            return;
-        root.pendingSnap = null;
-        root.snapGeneration++;
-    }
-
-    // `cancel` is a terminal state (Escape, grab loss, touch cancel). Hide the
-    // overlay, forget the engine, mark the output so a late update/end cannot
-    // revive it, and drop only the snapshot request that belongs to this drag.
-    function cancelDrag(output, windowId) {
-        const state = root.dragEngines[output];
-        if (state)
-            Engine.cancelDrag(state);
-        root.clearOutputState(output);
-
-        const marks = Object.assign({}, root.cancelledOutputs);
-        marks[output] = true;
-        root.cancelledOutputs = marks;
-
-        root.invalidatePendingSnap(windowId, output);
+    function clearDrag() {
+        root.drag = null;
+        root.dragStates = {};
     }
 
     function windowStillExists(windowId) {
@@ -376,21 +316,14 @@ PluginComponent {
         return false;
     }
 
-    // WindowClosed during a drag: niri sends no InteractiveMove end for that
-    // window, so without this the overlay would stay until the next drag.
+    // A destroyed window has no terminal move event.
     function cleanupClosedDrags() {
-        const outputs = Object.keys(root.dragEngines);
-        for (let i = 0; i < outputs.length; i++) {
-            const state = root.dragEngines[outputs[i]];
-            if (!state || state.windowId === undefined || state.windowId === null)
-                continue;
-            if (Number(state.windowId) >= 0 && !root.windowStillExists(state.windowId))
-                root.cancelDrag(outputs[i], state.windowId);
+        if (root.drag && root.drag.windowId >= 0 && !root.windowStillExists(root.drag.windowId))
+            root.clearDrag();
+        if (root.pendingSnap && !root.windowStillExists(root.pendingSnap.windowId)) {
+            root.pendingSnap = null;
+            root.snapGeneration++;
         }
-        const pending = root.pendingSnap;
-        if (pending && pending.windowId !== undefined && pending.windowId !== null
-                && !root.windowStillExists(pending.windowId))
-            root.invalidatePendingSnap(pending.windowId);
     }
 
     function handleMove(payload) {
@@ -399,48 +332,34 @@ PluginComponent {
             return;
 
         const phase = Engine.normalizePhase(payload.phase);
-
-        // A cancel never plans a snap and never asks for a snapshot. Handled
-        // before any state creation so no overlay can flash.
-        if (phase === "cancel") {
-            root.cancelDrag(output, payload.window_id);
+        let state = root.drag;
+        const route = Engine.routeDrag(state, phase, payload.window_id, output);
+        if (route === "ignore")
+            return;
+        if (route === "cancel") {
+            Engine.cancelDrag(state);
+            root.clearDrag();
             return;
         }
-
-        // A late update/end after a cancel must not recreate the overlay for
-        // the cancelled drag. Only a fresh begin re-arms the output.
-        if (phase !== "begin" && root.cancelledOutputs[output] && !root.dragEngines[output])
-            return;
-
-        root.hideOtherOutputs(output);
-
-        const screen = root.screenByName(output);
-        const layouts = root.selectorLayouts(output);
-        const defaultLayout = root.layoutFor(output);
-
-        let state = root.dragEngines[output];
-        if (phase !== "begin" && state && Engine.isStaleUpdate(state, payload.window_id))
-            return;
-
-        if (phase === "begin") {
-            const marks = Object.assign({}, root.cancelledOutputs);
-            delete marks[output];
-            root.cancelledOutputs = marks;
-            // A new drag supersedes any drop still waiting for its snapshot.
+        if (route === "begin") {
             root.snapGeneration++;
             root.pendingSnap = null;
         }
-
-        if (phase === "begin" || !state) {
+        if (route === "begin" || route === "cross") {
+            const layouts = root.selectorLayouts(output);
+            const defaultLayout = root.layoutFor(output);
             state = Engine.newDragState({
                 mode: root.mode,
                 showGrid: root.showGrid,
                 layouts: layouts,
                 defaultLayoutId: defaultLayout ? defaultLayout.id : ""
             });
-            state.windowId = Number(payload.window_id) >= 0 ? payload.window_id : -1;
+            state.output = output;
+            state.windowId = payload.window_id;
+            root.drag = state;
         }
 
+        const screen = root.screenByName(output);
         Engine.updateDrag(state, {
             x: Number(payload.x) || 0,
             y: Number(payload.y) || 0,
@@ -448,24 +367,18 @@ PluginComponent {
             areaH: screen ? screen.height : 0
         });
 
+        const layouts = state.config.layouts;
         const activeId = state.activeLayoutId;
         const active = layouts.find(item => item.id === activeId) || layouts[0] || null;
         const zones = active ? active.zones : [];
-        const layout = Engine.layoutById(root.config, activeId) || defaultLayout;
-
-        const engines = Object.assign({}, root.dragEngines);
-        engines[output] = state;
-        root.dragEngines = engines;
-        root.publish(output, state, layout, zones, state.zone);
-
+        const layout = Engine.layoutById(root.config, activeId) || root.layoutFor(output);
         if (phase === "end") {
             const zone = Engine.endDrag(state);
             if (zone && Number(payload.window_id) >= 0)
                 root.requestSnap(payload.window_id, output, layout, zone);
-            root.publish(output, state, layout, zones, null);
-            const cleared = Object.assign({}, root.dragEngines);
-            delete cleared[output];
-            root.dragEngines = cleared;
+            root.clearDrag();
+        } else {
+            root.publish(output, state, layout, zones, state.zone);
         }
     }
 

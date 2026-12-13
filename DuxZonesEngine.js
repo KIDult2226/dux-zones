@@ -356,6 +356,18 @@ function isStaleUpdate(state, windowId) {
     return current !== incoming;
 }
 
+// Only begin creates a grab. Update, end and cancel can arrive on an output
+// that never received begin, including an output used by an earlier grab.
+function routeDrag(state, phase, windowId, output) {
+    if (phase === "begin")
+        return "begin";
+    if (!state || isStaleUpdate(state, windowId))
+        return "ignore";
+    if (phase === "cancel")
+        return "cancel";
+    return state.output === output ? "continue" : "cross";
+}
+
 function sortedWindows(windows) {
     var sorted = (windows || []).slice();
     sorted.sort(function (a, b) {
@@ -1124,6 +1136,7 @@ if (typeof module !== "undefined" && module.exports) {
         cancelDrag: cancelDrag,
         normalizePhase: normalizePhase,
         isStaleUpdate: isStaleUpdate,
+        routeDrag: routeDrag,
         tiledWindows: tiledWindows,
         floatingPolicy: floatingPolicy,
         planWindows: planWindows,

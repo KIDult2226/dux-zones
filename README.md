@@ -12,7 +12,8 @@ Dux Shell, wired to the compositor instead of to `/dev/input`.
   full-screen zone grid is optional (off by default) — when it is enabled the
   strip stays and cells can also be picked from the grid. Everything follows
   the compositor's `InteractiveMove` coordinates, so no pointer events are
-  taken from the drag.
+  taken from the drag. Crossing displays switches the selector to the new
+  display. A cancelled drag or closed window clears it without snapping.
 * **Bar pill** (optional) — shows the current layout code; click applies the
   layout to the focused workspace, right-click centres a single column.
 
