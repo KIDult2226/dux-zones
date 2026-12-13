@@ -7,6 +7,7 @@ import qs.Common
 import qs.Services
 import qs.Modules.Plugins
 import "DuxZonesEngine.js" as Engine
+import "snap-flow.js" as SnapFlow
 
 // Background half of Dux Zones.
 //
@@ -144,23 +145,48 @@ PluginComponent {
         root.log.info("applied", plan.actions.length, "niri actions");
     }
 
-    // niri inserts the dragged tile (with the column width it had while
-    // dragging) synchronously before it emits InteractiveMove "end". Building
-    // the plan from that stale window list made our structural moves fight the
-    // drop, and niri's own width won. Waiting one short tick lets the window
-    // list reflect the post-drop layout, then the plan (whose width steps run
-    // last) is the only thing that decides column widths.
+    // A drop is only as good as the window list it is planned from.
+    //
+    // niri emits the new layout and InteractiveMove end as two events. On
+    // newer niri the layout update is delivered first, so the post-drop list
+    // is already in NiriService.windows when end arrives and the plan can be
+    // built immediately. On older niri end arrives first and the list is
+    // still pre-drop.
+    //
+    // At drag begin we record a signature of the dragged window's workspace;
+    // at drop time we compare it. A changed signature means the layout has
+    // landed (run now). An unchanged one means either an event still in
+    // flight or a drop that did not change the layout: we wait for the next
+    // window update and use a bounded cap as the fallback, so an event that
+    // never comes cannot strand the snap and a fixed delay is not the
+    // mechanism.
     property var pendingSnap: null
+    property string snapBaseSignature: ""
+    property bool snapBaseKnown: false
+    property int snapGeneration: 0
+    property var snapWaitConnection: null
+    property bool snapWaiting: false
 
     Timer {
-        id: snapDelay
+        id: snapCap
 
-        interval: 80
+        interval: 120
         repeat: false
-        onTriggered: root.runPendingSnap()
+        onTriggered: root.runPendingSnap(root.snapGeneration)
+    }
+
+    function cancelSnapWait() {
+        if (root.snapWaitConnection) {
+            root.snapWaitConnection.disconnect();
+            root.snapWaitConnection = null;
+        }
+        snapCap.stop();
+        root.snapWaiting = false;
     }
 
     function snap(windowId, output, layout, zone) {
+        root.cancelSnapWait();
+        const gen = ++root.snapGeneration;
         root.pendingSnap = {
             windowId: windowId,
             output: output,
@@ -168,13 +194,60 @@ PluginComponent {
             layout: layout,
             zone: zone
         };
-        snapDelay.restart();
+
+        const base = root.snapBaseKnown ? root.snapBaseSignature : null;
+        // The baseline is consumed by this drop regardless of outcome.
+        root.snapBaseKnown = false;
+        const current = SnapFlow.signatureForWindow(NiriService.windows || [], windowId);
+        const decision = SnapFlow.decide(base, current);
+        if (decision === "cancel") {
+            root.pendingSnap = null;
+            root.snapBaseSignature = "";
+            return;
+        }
+        if (decision === "run") {
+            root.snapBaseSignature = "";
+            root.runPendingSnap(gen);
+            return;
+        }
+        root.snapBaseSignature = base;
+        root.waitForLayout(gen);
     }
 
-    function runPendingSnap() {
+    function waitForLayout(gen) {
+        root.snapWaiting = true;
+        root.snapWaitConnection = NiriService.windowsChanged.connect(function () {
+            if (gen !== root.snapGeneration || !root.pendingSnap)
+                return;
+            const pending = root.pendingSnap;
+            const current = SnapFlow.signatureForWindow(NiriService.windows || [], pending.windowId);
+            const decision = SnapFlow.decide(root.snapBaseSignature, current);
+            if (decision === "cancel") {
+                root.pendingSnap = null;
+                root.snapBaseSignature = "";
+                root.cancelSnapWait();
+                return;
+            }
+            if (decision === "run")
+                root.runPendingSnap(gen);
+            // "wait": an unrelated window update, or the drop did not change
+            // the layout. The cap timer still delivers the snap.
+        });
+        snapCap.restart();
+    }
+
+    function runPendingSnap(gen) {
+        if (gen !== undefined && gen !== root.snapGeneration)
+            return;
+        root.cancelSnapWait();
         const pending = root.pendingSnap;
         root.pendingSnap = null;
+        root.snapBaseSignature = "";
         if (!pending)
+            return;
+        // The window can be closed mid-drag; planning for a vanished window
+        // would only produce a rejected plan.
+        if (SnapFlow.signatureForWindow(NiriService.windows || [], pending.windowId) === null)
             return;
         const layout = Engine.layoutById(root.config, pending.layoutId) || pending.layout;
         if (!layout)
@@ -303,6 +376,12 @@ PluginComponent {
         const layouts = root.selectorLayouts(output);
         const defaultLayout = root.layoutFor(output);
         const phase = String(payload.phase || "update");
+
+        if (phase === "begin" && Number(payload.window_id) >= 0) {
+            const signature = SnapFlow.signatureForWindow(NiriService.windows || [], payload.window_id);
+            root.snapBaseSignature = signature === null ? "" : signature;
+            root.snapBaseKnown = signature !== null;
+        }
 
         let state = root.dragEngines[output];
         if (!state || phase === "begin") {
