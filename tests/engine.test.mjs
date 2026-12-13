@@ -610,3 +610,56 @@ test("with enough windows the right column still tiles normally", () => {
     const setWidth = plan.actions.filter(a => a[0] === "set-column-width").map(a => a[1]);
     assert.deepEqual(setWidth, ["33.33%", "66.67%"]);
 });
+
+// --- authoritative drop snapshot -------------------------------------------
+
+function snapWin(id, workspace, col, row, floating = false) {
+    return {
+        id,
+        workspace_id: workspace,
+        is_floating: floating,
+        is_minimized: false,
+        layout: { pos_in_scrolling_layout: [col, row] }
+    };
+}
+
+test("snapshotWorkspace locates the window and its post-drop workspace", () => {
+    const snapshot = [
+        snapWin(1, 10, 2, 0),
+        snapWin(2, 10, 0, 0),
+        snapWin(3, 11, 0, 0)
+    ];
+    const found = E.snapshotWorkspace(snapshot, 1);
+    assert.equal(found.workspaceId, 10);
+    assert.deepEqual(found.windows.map(w => w.id), [2, 1]);
+});
+
+test("snapshotWorkspace tolerates string ids from JSON", () => {
+    const snapshot = [snapWin(7, 10, 0, 0)];
+    assert.equal(E.snapshotWorkspace(snapshot, "7").workspaceId, 10);
+});
+
+test("snapshotWorkspace returns null when the window disappeared", () => {
+    assert.equal(E.snapshotWorkspace([snapWin(2, 10, 0, 0)], 1), null);
+    assert.equal(E.snapshotWorkspace([], 1), null);
+    assert.equal(E.snapshotWorkspace(null, 1), null);
+});
+
+test("snapshotWorkspace follows a window that crossed outputs", () => {
+    const snapshot = [
+        snapWin(1, 20, 0, 0),
+        snapWin(5, 20, 1, 0),
+        snapWin(9, 10, 0, 0)
+    ];
+    const found = E.snapshotWorkspace(snapshot, 1);
+    assert.equal(found.workspaceId, 20);
+    assert.deepEqual(found.windows.map(w => w.id), [1, 5]);
+});
+
+test("snapshotWorkspace never leaks windows from another workspace", () => {
+    const snapshot = [snapWin(1, 10, 0, 0), snapWin(2, 10, 1, 0), snapWin(3, 11, 0, 0)];
+    const found = E.snapshotWorkspace(snapshot, 1);
+    assert.equal(found.windows.length, 2);
+    assert.ok(found.windows.every(w => w.workspace_id === 10));
+});
+

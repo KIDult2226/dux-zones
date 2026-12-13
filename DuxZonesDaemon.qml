@@ -7,7 +7,6 @@ import qs.Common
 import qs.Services
 import qs.Modules.Plugins
 import "DuxZonesEngine.js" as Engine
-import "snap-flow.js" as SnapFlow
 
 // Background half of Dux Zones.
 //
@@ -145,47 +144,31 @@ PluginComponent {
         root.log.info("applied", plan.actions.length, "niri actions");
     }
 
-    // A drop is only as good as the window list it is planned from.
+    // A drop must be planned from the window list *after* niri applied it.
     //
-    // niri emits the new layout and InteractiveMove end as two events. On
-    // newer niri the layout update is delivered first, so the post-drop list
-    // is already in NiriService.windows when end arrives and the plan can be
-    // built immediately. On older niri end arrives first and the list is
-    // still pre-drop.
+    // Newer niri updates the layout before it emits InteractiveMove end; older
+    // niri emits end first. Rather than guess which version is running, or
+    // wait for a change we cannot observe, each drop makes exactly one
+    // asynchronous query for the authoritative snapshot (`niri msg --json
+    // windows`) and plans from its response. There is no timer, no signature
+    // and no polling: one request per drop, or none.
     //
-    // At drag begin we record a signature of the dragged window's workspace;
-    // at drop time we compare it. A changed signature means the layout has
-    // landed (run now). An unchanged one means either an event still in
-    // flight or a drop that did not change the layout: we wait for the next
-    // window update and use a bounded cap as the fallback, so an event that
-    // never comes cannot strand the snap and a fixed delay is not the
-    // mechanism.
+    // Starting a new drag bumps the generation, so a response that belongs to
+    // the previous drag is dropped no matter how late it arrives. Two windows
+    // can never apply competing plans.
     property var pendingSnap: null
-    property string snapBaseSignature: ""
-    property bool snapBaseKnown: false
     property int snapGeneration: 0
-    property var snapWaitConnection: null
-    property bool snapWaiting: false
 
-    Timer {
-        id: snapCap
-
-        interval: 120
-        repeat: false
-        onTriggered: root.runPendingSnap(root.snapGeneration)
-    }
-
-    function cancelSnapWait() {
-        if (root.snapWaitConnection) {
-            root.snapWaitConnection.disconnect();
-            root.snapWaitConnection = null;
+    function outputForWorkspace(workspaceId) {
+        const workspaces = NiriService.allWorkspaces || [];
+        for (let i = 0; i < workspaces.length; i++) {
+            if (String(workspaces[i].id) === String(workspaceId))
+                return workspaces[i].output;
         }
-        snapCap.stop();
-        root.snapWaiting = false;
+        return "";
     }
 
-    function snap(windowId, output, layout, zone) {
-        root.cancelSnapWait();
+    function requestSnap(windowId, output, layout, zone) {
         const gen = ++root.snapGeneration;
         root.pendingSnap = {
             windowId: windowId,
@@ -194,73 +177,50 @@ PluginComponent {
             layout: layout,
             zone: zone
         };
-
-        const base = root.snapBaseKnown ? root.snapBaseSignature : null;
-        // The baseline is consumed by this drop regardless of outcome.
-        root.snapBaseKnown = false;
-        const current = SnapFlow.signatureForWindow(NiriService.windows || [], windowId);
-        const decision = SnapFlow.decide(base, current);
-        if (decision === "cancel") {
-            root.pendingSnap = null;
-            root.snapBaseSignature = "";
-            return;
-        }
-        if (decision === "run") {
-            root.snapBaseSignature = "";
-            root.runPendingSnap(gen);
-            return;
-        }
-        root.snapBaseSignature = base;
-        root.waitForLayout(gen);
+        const id = "duxZones.snap." + gen;
+        Proc.runCommand(id, ["niri", "msg", "--json", "windows"], function (stdout, exitCode) {
+            Qt.callLater(function () {
+                Proc.release(id);
+            });
+            root.applySnapSnapshot(gen, stdout, exitCode);
+        }, 0, 1500, root);
     }
 
-    function waitForLayout(gen) {
-        root.snapWaiting = true;
-        root.snapWaitConnection = NiriService.windowsChanged.connect(function () {
-            if (gen !== root.snapGeneration || !root.pendingSnap)
-                return;
-            const pending = root.pendingSnap;
-            const current = SnapFlow.signatureForWindow(NiriService.windows || [], pending.windowId);
-            const decision = SnapFlow.decide(root.snapBaseSignature, current);
-            if (decision === "cancel") {
-                root.pendingSnap = null;
-                root.snapBaseSignature = "";
-                root.cancelSnapWait();
-                return;
-            }
-            if (decision === "run")
-                root.runPendingSnap(gen);
-            // "wait": an unrelated window update, or the drop did not change
-            // the layout. The cap timer still delivers the snap.
-        });
-        snapCap.restart();
-    }
-
-    function runPendingSnap(gen) {
-        if (gen !== undefined && gen !== root.snapGeneration)
+    function applySnapSnapshot(gen, stdout, exitCode) {
+        if (gen !== root.snapGeneration)
             return;
-        root.cancelSnapWait();
         const pending = root.pendingSnap;
         root.pendingSnap = null;
-        root.snapBaseSignature = "";
-        if (!pending)
+        if (!pending || exitCode !== 0)
             return;
-        // The window can be closed mid-drag; planning for a vanished window
-        // would only produce a rejected plan.
-        if (SnapFlow.signatureForWindow(NiriService.windows || [], pending.windowId) === null)
+        let snapshot = null;
+        try {
+            snapshot = JSON.parse(stdout);
+        } catch (e) {
+            return;
+        }
+        if (!Array.isArray(snapshot))
+            return;
+        const affected = Engine.snapshotWorkspace(snapshot, pending.windowId);
+        if (!affected)
+            return;
+        // The window can cross outputs during the drag. Trust the snapshot's
+        // workspace -> output mapping, not the output the drag started on.
+        const output = root.outputForWorkspace(affected.workspaceId);
+        if (!output)
+            return;
+        const screen = root.screenByName(output);
+        if (!screen)
             return;
         const layout = Engine.layoutById(root.config, pending.layoutId) || pending.layout;
         if (!layout)
             return;
-        const workspaceId = root.workspaceIdForWindow(pending.windowId) ?? root.activeWorkspaceForOutput(pending.output);
-        const windows = root.windowsForWorkspace(workspaceId);
-        const screen = root.screenByName(pending.output);
-        const plan = Engine.planSnapToZone(windows, pending.windowId, layout, pending.zone, {
+        const plan = Engine.planSnapToZone(affected.windows, pending.windowId, layout, pending.zone, {
             floatingPolicy: root.config.floatingPolicy,
             sparseZonesPolicy: root.config.sparseZonesPolicy,
             zoneGapPx: root.config.zoneGapPx,
-            areaW: screen ? screen.width : 0,
-            areaH: screen ? screen.height : 0
+            areaW: screen.width,
+            areaH: screen.height
         });
         root.execute(plan);
     }
@@ -291,7 +251,7 @@ PluginComponent {
 
     function pickZone(layout, zone) {
         if (root.pickerWindowId >= 0)
-            root.snap(root.pickerWindowId, root.pickerScreen, layout, zone);
+            root.requestSnap(root.pickerWindowId, root.pickerScreen, layout, zone);
         root.closePicker();
     }
 
@@ -377,10 +337,10 @@ PluginComponent {
         const defaultLayout = root.layoutFor(output);
         const phase = String(payload.phase || "update");
 
-        if (phase === "begin" && Number(payload.window_id) >= 0) {
-            const signature = SnapFlow.signatureForWindow(NiriService.windows || [], payload.window_id);
-            root.snapBaseSignature = signature === null ? "" : signature;
-            root.snapBaseKnown = signature !== null;
+        if (phase === "begin") {
+            // A new drag supersedes any drop still waiting for its snapshot.
+            root.snapGeneration++;
+            root.pendingSnap = null;
         }
 
         let state = root.dragEngines[output];
@@ -413,7 +373,7 @@ PluginComponent {
         if (phase === "end") {
             const zone = Engine.endDrag(state);
             if (zone && Number(payload.window_id) >= 0)
-                root.snap(payload.window_id, output, layout, zone);
+                root.requestSnap(payload.window_id, output, layout, zone);
             root.publish(output, state, layout, zones, null);
             const cleared = Object.assign({}, root.dragEngines);
             delete cleared[output];

@@ -334,6 +334,37 @@ function sortedWindows(windows) {
     return sorted;
 }
 
+// Locate the dragged window in an authoritative `niri msg --json windows`
+// snapshot and return the workspace it landed in, sorted for this engine.
+// Returns null when the window is gone (dropped between drag and snapshot) or
+// the snapshot is unusable, so the caller can skip the snap instead of
+// planning against a stale or partial list.
+function snapshotWorkspace(snapshot, windowId) {
+    var list = snapshot || [];
+    var target = null;
+    for (var i = 0; i < list.length; i++) {
+        if (list[i] && sameWindowId(list[i].id, windowId)) {
+            target = list[i];
+            break;
+        }
+    }
+    if (!target || target.workspace_id === undefined || target.workspace_id === null)
+        return null;
+
+    var workspaceId = target.workspace_id;
+    var windows = [];
+    for (var j = 0; j < list.length; j++) {
+        if (list[j] && String(list[j].workspace_id) === String(workspaceId))
+            windows.push(list[j]);
+    }
+    if (windows.length === 0)
+        return null;
+    return {
+        workspaceId: workspaceId,
+        windows: sortedWindows(windows)
+    };
+}
+
 var FLOATING_POLICIES = ["tile", "keep-floating"];
 // What to do when the requested zone needs more columns/rows than there are
 // windows: niri packs columns from the left and has no empty columns, so a
@@ -1057,6 +1088,7 @@ if (typeof module !== "undefined" && module.exports) {
         hitTestPixels: hitTestPixels,
         slotCounts: slotCounts,
         sortedWindows: sortedWindows,
+        snapshotWorkspace: snapshotWorkspace,
         tiledWindows: tiledWindows,
         floatingPolicy: floatingPolicy,
         planWindows: planWindows,
