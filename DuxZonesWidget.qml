@@ -156,7 +156,7 @@ PluginComponent {
                             width: 150
 
                             StyledText {
-                                width: parent.width
+                                width: layoutCard.width
                                 text: layoutCard.modelData.name
                                 color: Theme.surfaceVariantText
                                 font.pixelSize: Theme.fontSizeSmall
@@ -164,7 +164,9 @@ PluginComponent {
                             }
 
                             Rectangle {
-                                width: parent.width
+                                id: layoutThumb
+
+                                width: layoutCard.width
                                 height: 84
                                 radius: Theme.cornerRadius
                                 color: cardArea.containsMouse
@@ -179,10 +181,10 @@ PluginComponent {
                                     delegate: Rectangle {
                                         required property var modelData
 
-                                        x: modelData.x * parent.width + 3
-                                        y: modelData.y * parent.height + 3
-                                        width: Math.max(6, modelData.w * parent.width - 6)
-                                        height: Math.max(6, modelData.h * parent.height - 6)
+                                        x: modelData.x * layoutThumb.width + 3
+                                        y: modelData.y * layoutThumb.height + 3
+                                        width: Math.max(6, modelData.w * layoutThumb.width - 6)
+                                        height: Math.max(6, modelData.h * layoutThumb.height - 6)
                                         radius: Math.max(2, Theme.cornerRadius * 0.4)
                                         color: Qt.alpha(Theme.primary, 0.3)
                                     }

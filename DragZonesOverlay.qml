@@ -165,10 +165,12 @@ Item {
                     required property int index
                     readonly property real inset: 3
 
-                    x: root.selector.pad + index * (root.selector.thumbW + root.selector.gap)
-                    y: root.selector.pad
-                    width: root.selector.thumbW
-                    height: root.selector.thumbH
+                    readonly property var strip: root.selector
+
+                    x: strip ? strip.pad + index * (strip.thumbW + strip.gap) : 0
+                    y: strip ? strip.pad : 0
+                    width: strip ? strip.thumbW : 0
+                    height: strip ? strip.thumbH : 0
 
                     Rectangle {
                         anchors.fill: parent

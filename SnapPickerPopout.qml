@@ -206,11 +206,13 @@ Item {
                                     font.pixelSize: Theme.fontSizeSmall
                                     color: Theme.surfaceVariantText
                                     elide: Text.ElideRight
-                                    width: parent.width
+                                    width: layoutCard.width
                                 }
 
                                 Rectangle {
-                                    width: parent.width
+                                    id: layoutThumb
+
+                                    width: layoutCard.width
                                     height: 96
                                     radius: Theme.cornerRadius
                                     color: Qt.alpha(Theme.surface, 0.85)
@@ -224,10 +226,10 @@ Item {
                                         delegate: Rectangle {
                                             required property var modelData
 
-                                            x: modelData.x * parent.width + 3
-                                            y: modelData.y * parent.height + 3
-                                            width: Math.max(8, modelData.w * parent.width - 6)
-                                            height: Math.max(8, modelData.h * parent.height - 6)
+                                            x: modelData.x * layoutThumb.width + 3
+                                            y: modelData.y * layoutThumb.height + 3
+                                            width: Math.max(8, modelData.w * layoutThumb.width - 6)
+                                            height: Math.max(8, modelData.h * layoutThumb.height - 6)
                                             radius: Math.max(3, Theme.cornerRadius * 0.5)
                                             color: zoneArea.containsMouse ? Qt.alpha(Theme.primary, 0.85) : Qt.alpha(Theme.primary, 0.28)
                                             border.width: zoneArea.containsMouse ? 1.5 : 1
