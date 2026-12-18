@@ -459,7 +459,7 @@ PluginSettings {
                         required property int index
                         readonly property var columnRef: modelData
 
-                        width: parent.width
+                        width: editorColumn.width
                         spacing: Theme.spacingXS
 
                         StyledText {
@@ -541,6 +541,8 @@ PluginSettings {
                 }
 
                 Rectangle {
+                    id: zonePreview
+
                     width: parent.width
                     height: 120
                     radius: Theme.cornerRadius
@@ -554,10 +556,10 @@ PluginSettings {
                         delegate: Rectangle {
                             required property var modelData
 
-                            x: modelData.x * parent.width + 4
-                            y: modelData.y * parent.height + 4
-                            width: Math.max(8, modelData.w * parent.width - 8)
-                            height: Math.max(8, modelData.h * parent.height - 8)
+                            x: modelData.x * zonePreview.width + 4
+                            y: modelData.y * zonePreview.height + 4
+                            width: Math.max(8, modelData.w * zonePreview.width - 8)
+                            height: Math.max(8, modelData.h * zonePreview.height - 8)
                             radius: Math.max(3, Theme.cornerRadius * 0.5)
                             color: Qt.alpha(Theme.primary, 0.28)
                             border.width: 1
