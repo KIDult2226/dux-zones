@@ -21,6 +21,28 @@ Everything is driven by `SsdZonePickerRequested` and `InteractiveMove` from
 niri's IPC, so mouse and single-finger touch drags behave identically and no
 device sniffing is needed.
 
+## One window arrangement at a time
+
+Dux Zones and niri's native drag arrangement must never both act on the same
+release. While Dux Zones' drag mode is active (`mode: "selector"`, the
+default), the daemon tells niri
+`set-native-window-arrangement --enabled false`: dragging still follows the
+pointer and emits `InteractiveMove`, but niri's insert hints and edge
+scrolling are off and releasing restores the window to where it was picked up.
+Dux Zones then places it in the selected zone. Releasing outside a zone is a
+pure cancel.
+
+Choosing `mode: "off"` (niri native arrangement) turns niri's native drop back
+on and leaves only the SSD `⊞` picker here. Unloading the plugin also restores
+niri's native arrangement; it is re-applied when niri's event stream
+reconnects after a compositor restart. If the running niri predates
+`set-native-window-arrangement`, the plugin logs a warning once and keeps
+working with niri's native drop.
+
+A zone on another output is still reachable: after niri restores the window
+to its origin output, the daemon moves it to the drop output's active
+workspace (`move-window-to-monitor`) and re-reads the layout before planning.
+
 ## Layouts
 
 A layout is a list of columns with a width percentage, each holding one or
@@ -90,4 +112,6 @@ node --test tests/*.test.mjs
 
 * Dux Shell with the `ssd-titlebar` compositor support (`window-rule {
   ssd-titlebar true }`).
-* niri with `SsdZonePickerRequested` / `InteractiveMove` events.
+* niri with `SsdZonePickerRequested` / `InteractiveMove` events and the
+  `set-native-window-arrangement` action (Dux Zones disables native
+  arrangement while its drag mode is active).

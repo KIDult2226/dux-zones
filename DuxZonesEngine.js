@@ -1079,6 +1079,26 @@ function buildScript(plan) {
     return lines.join("\n");
 }
 
+// Dux Zones owns window-drop arrangement while the drag selector is active.
+// "off" means the user chose niri's native drag arrangement (the SSD picker
+// stays available); the two modes are mutually exclusive.
+function arrangementActiveForMode(mode) {
+    return mode !== "off";
+}
+
+// While Dux Zones owns window drops, niri must not also apply its own native
+// drag arrangement: the two would fight over the same release. `active` is
+// Dux Zones' drag mode; false restores niri's native behaviour.
+function nativeArrangementCommand(active) {
+    return ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", active ? "false" : "true"];
+}
+
+// When niri restores a dragged window to its origin output, a drop on a zone
+// of another output first moves it there; the snap plan is read after the move.
+function moveWindowToMonitorCommand(windowId, output) {
+    return ["niri", "msg", "action", "move-window-to-monitor", "--id", String(windowId), String(output)];
+}
+
 // Picks the default layout for an output: explicit display mapping first, then
 // the orientation default, then a preset.
 function layoutForOutput(config, outputName, portrait) {
@@ -1146,6 +1166,9 @@ if (typeof module !== "undefined" && module.exports) {
         planSnapToZone: planSnapToZone,
         shellQuote: shellQuote,
         buildScript: buildScript,
+        arrangementActiveForMode: arrangementActiveForMode,
+        nativeArrangementCommand: nativeArrangementCommand,
+        moveWindowToMonitorCommand: moveWindowToMonitorCommand,
         SELECTOR: SELECTOR,
         selectorRect: selectorRect,
         hitSelector: hitSelector,

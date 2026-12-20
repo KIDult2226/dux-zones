@@ -730,3 +730,31 @@ test("moves follow the grabbed window across displays, not the last occupant of 
     assert.equal(E.routeDrag(null, "end", 41, "DSI-1"), "ignore");
 });
 
+
+test("Dux Zones turns niri native arrangement off while its drag mode is active", () => {
+    assert.deepEqual(
+        E.nativeArrangementCommand(true),
+        ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", "false"]
+    );
+    assert.deepEqual(
+        E.nativeArrangementCommand(false),
+        ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", "true"]
+    );
+});
+
+test("a restored window dropped on another output is moved there before planning", () => {
+    assert.deepEqual(
+        E.moveWindowToMonitorCommand(42, "eDP-1"),
+        ["niri", "msg", "action", "move-window-to-monitor", "--id", "42", "eDP-1"]
+    );
+});
+
+test("Dux Zones drag mode and niri native arrangement are mutually exclusive", () => {
+    assert.equal(E.arrangementActiveForMode("selector"), true);
+    assert.equal(E.arrangementActiveForMode(undefined), true);
+    assert.equal(E.arrangementActiveForMode("off"), false);
+    assert.deepEqual(
+        E.nativeArrangementCommand(E.arrangementActiveForMode("off")),
+        ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", "true"]
+    );
+});

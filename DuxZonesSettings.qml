@@ -249,11 +249,11 @@ PluginSettings {
 
         SelectionSetting {
             settingKey: "mode"
-            label: "拖动窗口时的覆层"
-            description: "拖动窗口时，屏幕上方中部出现布局选择条；指针移到哪个缩略图，就用哪个布局的格子来吸附。与 FancyZones / KZones 相同，不再依赖鼠标悬停顶部触发。"
+            label: "窗口拖拽排列方式（二选一）"
+            description: "Dux Zones 接管时，会同时停用 niri 原生的窗口拖拽排列，避免两套排列在松手时互相覆盖。选择“niri 原生排列”后会恢复原生拖拽，Dux Zones 只保留 SSD ⊞ 选择器。"
             options: [
-                { label: "显示布局选择条与吸附格子", value: "selector" },
-                { label: "关闭（仅保留 ⊞ 选择器）", value: "off" }
+                { label: "Dux Zones（停用 niri 原生排列）", value: "selector" },
+                { label: "niri 原生排列（仅保留 ⊞ 选择器）", value: "off" }
             ]
             defaultValue: "selector"
         }

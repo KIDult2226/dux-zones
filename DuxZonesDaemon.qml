@@ -20,6 +20,13 @@ PluginComponent {
     readonly property var log: Log.scoped("duxZones")
 
     readonly property string mode: pluginData.mode !== undefined ? pluginData.mode : "selector"
+
+    // Two window arrangements must never run at the same time. While Dux Zones
+    // is actively drawing the drag selector it owns the drop and niri's native
+    // interactive-move arrangement is disabled. "off" leaves only the ⊞ picker
+    // and lets niri arrange dragged windows natively again.
+    readonly property bool arrangementActive: Engine.arrangementActiveForMode(root.mode)
+
     // Off by default: the pointer selects a layout cell directly in the strip,
     // so the full-screen grid is optional rather than mandatory.
     readonly property bool showGrid: pluginData.showGrid === true
@@ -76,6 +83,58 @@ PluginComponent {
     property bool pickerShown: false
 
     readonly property bool niriAvailable: CompositorService.isNiri && NiriService.socketPath !== ""
+
+    property bool _nativeArrangementSynced: false
+    property bool _nativeArrangementDisabled: false
+    property bool _nativeArrangementTouched: false
+    property bool _nativeArrangementWarned: false
+    property int _nativeArrangementGeneration: 0
+
+    onModeChanged: root.syncNativeArrangement(false)
+    onNiriAvailableChanged: {
+        if (root.niriAvailable)
+            root.syncNativeArrangement(true);
+    }
+    Component.onCompleted: Qt.callLater(function () {
+        root.syncNativeArrangement(true);
+    })
+    Component.onDestruction: {
+        // Leaving Dux Zones must hand window arrangement back to niri. Only
+        // restore if this daemon ever touched it; re-enabling is harmless.
+        if (root._nativeArrangementTouched && root.niriAvailable)
+            Quickshell.execDetached(Engine.nativeArrangementCommand(false));
+    }
+
+    function syncNativeArrangement(force) {
+        if (!root.niriAvailable) {
+            root._nativeArrangementSynced = false;
+            return;
+        }
+        const disableNative = root.arrangementActive;
+        if (!force && root._nativeArrangementSynced && root._nativeArrangementDisabled === disableNative)
+            return;
+        root._nativeArrangementTouched = true;
+        const gen = ++root._nativeArrangementGeneration;
+        const id = "duxZones.nativeArrangement." + gen;
+        Proc.runCommand(id, Engine.nativeArrangementCommand(disableNative), function (stdout, exitCode) {
+            Qt.callLater(function () {
+                Proc.release(id);
+            });
+            if (gen !== root._nativeArrangementGeneration)
+                return;
+            if (exitCode === 0) {
+                root._nativeArrangementSynced = true;
+                root._nativeArrangementDisabled = disableNative;
+                root._nativeArrangementWarned = false;
+                return;
+            }
+            root._nativeArrangementSynced = false;
+            if (!root._nativeArrangementWarned) {
+                root._nativeArrangementWarned = true;
+                root.log.warn("niri rejected set-native-window-arrangement; upgrade niri so Dux Zones can own window drops");
+            }
+        }, 0, 1500, root);
+    }
 
     // Per-display layouts come from `displayLayout_<name>` settings written by the
     // settings page; an explicit map is also accepted.
@@ -155,6 +214,7 @@ PluginComponent {
     // can never apply competing plans.
     property var pendingSnap: null
     property int snapGeneration: 0
+    property int snapFetchSeq: 0
 
     function outputForWorkspace(workspaceId) {
         const workspaces = NiriService.allWorkspaces || [];
@@ -165,16 +225,8 @@ PluginComponent {
         return "";
     }
 
-    function requestSnap(windowId, output, layout, zone) {
-        const gen = ++root.snapGeneration;
-        const id = "duxZones.snap." + gen;
-        root.pendingSnap = {
-            windowId: windowId,
-            output: output,
-            layoutId: layout ? layout.id : "",
-            layout: layout,
-            zone: zone
-        };
+    function fetchSnapSnapshot(gen) {
+        const id = "duxZones.snap." + gen + "." + (++root.snapFetchSeq);
         Proc.runCommand(id, ["niri", "msg", "--json", "windows"], function (stdout, exitCode) {
             Qt.callLater(function () {
                 Proc.release(id);
@@ -183,29 +235,78 @@ PluginComponent {
         }, 0, 1500, root);
     }
 
+    function requestSnap(windowId, output, layout, zone) {
+        const gen = ++root.snapGeneration;
+        root.pendingSnap = {
+            windowId: windowId,
+            output: output,
+            layoutId: layout ? layout.id : "",
+            layout: layout,
+            zone: zone,
+            movedToOutput: false
+        };
+        root.fetchSnapSnapshot(gen);
+    }
+
     function applySnapSnapshot(gen, stdout, exitCode) {
         if (gen !== root.snapGeneration)
             return;
         const pending = root.pendingSnap;
-        root.pendingSnap = null;
-        if (!pending || exitCode !== 0)
+        if (!pending)
             return;
+        if (exitCode !== 0) {
+            root.pendingSnap = null;
+            return;
+        }
         let snapshot = null;
         try {
             snapshot = JSON.parse(stdout);
         } catch (e) {
+            root.pendingSnap = null;
             return;
         }
-        if (!Array.isArray(snapshot))
+        if (!Array.isArray(snapshot)) {
+            root.pendingSnap = null;
             return;
+        }
         const affected = Engine.snapshotWorkspace(snapshot, pending.windowId);
-        if (!affected)
+        if (!affected) {
+            root.pendingSnap = null;
             return;
+        }
         // The end event uses the committed output. Never apply its geometry to
         // another monitor if the window moved again while the query was in flight.
         const output = root.outputForWorkspace(affected.workspaceId);
-        if (!output || output !== pending.output)
+        if (!output) {
+            root.pendingSnap = null;
             return;
+        }
+        if (output !== pending.output) {
+            // Niri restores a dragged window to its origin output when native
+            // arrangement is off. If the zone belongs to another output, move
+            // the window there first and read the authoritative layout again.
+            // A second mismatch is a real cross-output failure, not a retry loop.
+            if (!pending.movedToOutput) {
+                pending.movedToOutput = true;
+                const moveId = "duxZones.snapMove." + gen;
+                Proc.runCommand(moveId, Engine.moveWindowToMonitorCommand(pending.windowId, pending.output), function (_, moveExit) {
+                    Qt.callLater(function () {
+                        Proc.release(moveId);
+                    });
+                    if (gen !== root.snapGeneration)
+                        return;
+                    if (moveExit !== 0) {
+                        root.pendingSnap = null;
+                        return;
+                    }
+                    root.fetchSnapSnapshot(gen);
+                }, 0, 1500, root);
+                return;
+            }
+            root.pendingSnap = null;
+            return;
+        }
+        root.pendingSnap = null;
         const screen = root.screenByName(output);
         if (!screen)
             return;
@@ -391,6 +492,11 @@ PluginComponent {
 
         function onInteractiveMove(payload) {
             root.handleMove(payload);
+        }
+
+        // Niri restarted: its native arrangement flag reset to the default.
+        function onEventStreamConnected() {
+            root.syncNativeArrangement(true);
         }
 
         // WindowClosed has no dedicated signal; the window list is the
