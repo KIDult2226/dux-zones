@@ -328,6 +328,7 @@ function cancelDrag(state) {
     if (!state)
         return;
     state.visible = false;
+    state.active = false;
     state.zone = null;
     state.selector = null;
     state.selectorHover = -1;
@@ -905,6 +906,10 @@ function newDragState(config) {
     return {
         config: Object.assign(defaultDragConfig(), config || {}),
         visible: false,
+        // True only while the pointer is inside Dux Zones' selector strip (or
+        // a visible full-screen grid cell). Outside it niri keeps native drag
+        // arrangement, even though the strip stays visible during the drag.
+        active: false,
         zone: null,
         activeLayoutId: "",
         selectorHover: -1,
@@ -946,6 +951,17 @@ function selectorRect(areaW, count, options) {
         pad: geometry.pad,
         thumbs: thumbs
     };
+}
+
+// Whether the pointer is inside the visible selector strip rectangle,
+// including its padding and gaps between thumbnails. This is the region that
+// gives Dux Zones ownership of the drag; outside it niri keeps native
+// interactive-move arrangement.
+function selectorContains(rect, px, py) {
+    if (!rect)
+        return false;
+    return px >= rect.x && px <= rect.x + rect.w
+        && py >= rect.y && py <= rect.y + rect.h;
 }
 
 // Thumbnail index under the pointer, or -1.
@@ -1011,9 +1027,11 @@ function updateDrag(state, sample) {
     var config = state.config;
     if (config.mode === "off") {
         state.visible = false;
+        state.active = false;
         state.zone = null;
         state.selector = null;
         state.selectorHover = -1;
+        state.selectorZone = null;
         return state;
     }
 
@@ -1023,10 +1041,12 @@ function updateDrag(state, sample) {
     if (!state.activeLayoutId)
         state.activeLayoutId = config.defaultLayoutId || (layouts[0] ? layouts[0].id : "");
 
-    var hover = rect ? hitSelector(rect, sample.x, sample.y) : -1;
+    var inSelector = selectorContains(rect, sample.x, sample.y);
+    var hover = inSelector ? hitSelector(rect, sample.x, sample.y) : -1;
     state.selectorHover = hover;
     state.selectorZone = null;
     if (hover >= 0) {
+        state.active = true;
         state.activeLayoutId = layouts[hover].id;
         state.visible = true;
         var cell = selectorCellAt(rect, layouts, hover, sample.x, sample.y);
@@ -1040,7 +1060,10 @@ function updateDrag(state, sample) {
     }
 
     if (!config.showGrid) {
+        // The strip stays visible as an affordance, but Dux Zones only takes
+        // over the drop while the pointer is inside it.
         state.visible = true;
+        state.active = inSelector;
         state.zone = null;
         return state;
     }
@@ -1048,13 +1071,16 @@ function updateDrag(state, sample) {
     var layout = activeLayout(state);
     var zones = layout ? layout.zones : (sample.zones || []);
     state.visible = true;
-    state.zone = hitTestPixels(zones, sample.x, sample.y, sample.areaW, sample.areaH);
+    var gridZone = hitTestPixels(zones, sample.x, sample.y, sample.areaW, sample.areaH);
+    state.zone = gridZone;
+    state.active = inSelector || gridZone !== null;
     return state;
 }
 
 function endDrag(state) {
     var zone = state.zone;
     state.visible = false;
+    state.active = false;
     state.zone = null;
     return zone;
 }
@@ -1079,18 +1105,18 @@ function buildScript(plan) {
     return lines.join("\n");
 }
 
-// Dux Zones owns window-drop arrangement while the drag selector is active.
-// "off" means the user chose niri's native drag arrangement (the SSD picker
-// stays available); the two modes are mutually exclusive.
+// Dux Zones' drag selector can take over window-drop arrangement only while
+// the pointer is inside its strip or grid. "off" disables the drag overlay
+// entirely and leaves only the SSD picker.
 function arrangementActiveForMode(mode) {
     return mode !== "off";
 }
 
-// While Dux Zones owns window drops, niri must not also apply its own native
-// drag arrangement: the two would fight over the same release. `active` is
-// Dux Zones' drag mode; false restores niri's native behaviour.
-function nativeArrangementCommand(active) {
-    return ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", active ? "false" : "true"];
+// While the pointer is inside Dux Zones, niri must not also apply its own
+// native drag arrangement: the two would fight over the same release.
+// `duxActive` true disables native arrangement; false restores it.
+function nativeArrangementCommand(duxActive) {
+    return ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", duxActive ? "false" : "true"];
 }
 
 // When niri restores a dragged window to its origin output, a drop on a zone
@@ -1171,6 +1197,7 @@ if (typeof module !== "undefined" && module.exports) {
         moveWindowToMonitorCommand: moveWindowToMonitorCommand,
         SELECTOR: SELECTOR,
         selectorRect: selectorRect,
+        selectorContains: selectorContains,
         hitSelector: hitSelector,
         selectorCellRect: selectorCellRect,
         selectorCellAt: selectorCellAt,

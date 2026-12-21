@@ -170,9 +170,60 @@ test("off disables the overlay, selector shows it while dragging", () => {
     const state = E.newDragState({ mode: "selector", showGrid: true, layouts, defaultLayoutId: "dual" });
     E.updateDrag(state, { ...area, x: 500, y: 400 });
     assert.equal(state.visible, true);
+    assert.equal(state.active, true);
     assert.equal(state.activeLayoutId, "dual");
     assert.ok(state.zone);
     assert.equal(state.zone.col, 0);
+});
+
+test("strip visibility alone does not activate Dux Zones", () => {
+    const area = { areaW: 1280, areaH: 800 };
+    const layouts = [
+        { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) },
+        { id: "quad", name: "Quad", zones: E.zoneRects(E.findPreset("quad"), { gap: 0 }) }
+    ];
+    const state = E.newDragState({ mode: "selector", showGrid: false, layouts, defaultLayoutId: "dual" });
+
+    // Pointer over the workspace: strip is visible as an affordance, but niri
+    // should keep its native arrangement.
+    E.updateDrag(state, { ...area, x: 300, y: 400 });
+    assert.equal(state.visible, true);
+    assert.equal(state.active, false);
+    assert.equal(state.zone, null);
+
+    const rect = E.selectorRect(area.areaW, layouts.length);
+    // Inside the strip's outer padding activates Dux Zones even though it is
+    // not on a thumbnail cell.
+    E.updateDrag(state, { ...area, x: rect.x + 2, y: rect.y + 2 });
+    assert.equal(state.active, true);
+    assert.equal(state.zone, null);
+    assert.equal(state.selectorHover, -1);
+
+    // Moving back out deactivates it again.
+    E.updateDrag(state, { ...area, x: 300, y: 400 });
+    assert.equal(state.active, false);
+    assert.equal(state.zone, null);
+
+    // A mini cell activates both the strip and a snap target.
+    const cell = E.selectorCellRect(rect, 1, layouts[1].zones[0]);
+    E.updateDrag(state, { ...area, x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 });
+    assert.equal(state.active, true);
+    assert.deepEqual(state.selectorZone, { col: 0, row: 0 });
+    assert.ok(state.zone);
+
+    E.cancelDrag(state);
+    assert.equal(state.active, false);
+    assert.equal(state.zone, null);
+    assert.equal(state.visible, false);
+});
+
+test("selectorContains matches the visible strip bounds", () => {
+    const rect = E.selectorRect(1000, 5);
+    assert.equal(E.selectorContains(rect, rect.x, rect.y), true);
+    assert.equal(E.selectorContains(rect, rect.x + rect.w, rect.y + rect.h), true);
+    assert.equal(E.selectorContains(rect, rect.x - 1, rect.y), false);
+    assert.equal(E.selectorContains(rect, rect.x, rect.y + rect.h + 1), false);
+    assert.equal(E.selectorContains(null, 0, 0), false);
 });
 
 test("hovering a thumbnail switches the layout and clears the zone", () => {
@@ -247,6 +298,7 @@ test("with the full-screen grid off, only strip cells can snap", () => {
     const off = E.newDragState({ mode: "selector", showGrid: false, layouts, defaultLayoutId: "dual" });
     E.updateDrag(off, { ...area, x: 300, y: 400 });
     assert.equal(off.visible, true, "the strip stays available during the drag");
+    assert.equal(off.active, false, "workspace pointer leaves niri in charge");
     assert.equal(off.zone, null);
     assert.equal(E.endDrag(off), null);
 
@@ -254,6 +306,7 @@ test("with the full-screen grid off, only strip cells can snap", () => {
     E.updateDrag(on, { ...area, x: 300, y: 400 });
     assert.ok(on.zone);
     assert.equal(on.zone.col, 0);
+    assert.equal(on.active, true);
 });
 
 test("default layout selection follows display, then orientation", () => {
@@ -749,7 +802,30 @@ test("a restored window dropped on another output is moved there before planning
     );
 });
 
-test("Dux Zones drag mode and niri native arrangement are mutually exclusive", () => {
+test("Dux Zones only owns niri's arrangement while the pointer is in its region", () => {
+    const area = { areaW: 1280, areaH: 800 };
+    const layouts = [
+        { id: "dual", name: "Dual", zones: E.zoneRects(E.findPreset("dual"), { gap: 0 }) }
+    ];
+    const state = E.newDragState({ mode: "selector", showGrid: false, layouts, defaultLayoutId: "dual" });
+    const rect = E.selectorRect(area.areaW, layouts.length);
+
+    E.updateDrag(state, { ...area, x: 100, y: 400 });
+    assert.equal(state.active, false);
+    assert.deepEqual(
+        E.nativeArrangementCommand(state.active),
+        ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", "true"]
+    );
+
+    E.updateDrag(state, { ...area, x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
+    assert.equal(state.active, true);
+    assert.deepEqual(
+        E.nativeArrangementCommand(state.active),
+        ["niri", "msg", "action", "set-native-window-arrangement", "--enabled", "false"]
+    );
+
+    E.endDrag(state);
+    assert.equal(state.active, false);
     assert.equal(E.arrangementActiveForMode("selector"), true);
     assert.equal(E.arrangementActiveForMode(undefined), true);
     assert.equal(E.arrangementActiveForMode("off"), false);

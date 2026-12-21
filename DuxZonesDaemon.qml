@@ -21,11 +21,12 @@ PluginComponent {
 
     readonly property string mode: pluginData.mode !== undefined ? pluginData.mode : "selector"
 
-    // Two window arrangements must never run at the same time. While Dux Zones
-    // is actively drawing the drag selector it owns the drop and niri's native
-    // interactive-move arrangement is disabled. "off" leaves only the ⊞ picker
-    // and lets niri arrange dragged windows natively again.
-    readonly property bool arrangementActive: Engine.arrangementActiveForMode(root.mode)
+    // Dux Zones and niri's native drag arrangement must never both act on the
+    // same release. The selector strip stays visible during a drag, but Dux
+    // Zones only takes ownership while the pointer is inside its strip (or a
+    // visible full-screen grid cell); outside it niri keeps native dragging.
+    // "off" disables the drag overlay and leaves only the ⊞ picker.
+    readonly property bool dragModeEnabled: Engine.arrangementActiveForMode(root.mode)
 
     // Off by default: the pointer selects a layout cell directly in the strip,
     // so the full-screen grid is optional rather than mandatory.
@@ -88,15 +89,23 @@ PluginComponent {
     property bool _nativeArrangementDisabled: false
     property bool _nativeArrangementTouched: false
     property bool _nativeArrangementWarned: false
+    property bool _nativeArrangementInFlight: false
+    property bool _nativeArrangementQueued: false
+    property bool _nativeArrangementQueuedDisable: false
+    property bool _nativeArrangementQueuedForce: false
     property int _nativeArrangementGeneration: 0
 
-    onModeChanged: root.syncNativeArrangement(false)
+    onModeChanged: {
+        if (!root.dragModeEnabled)
+            root.clearDrag();
+        root.syncNativeArrangement(false, true);
+    }
     onNiriAvailableChanged: {
         if (root.niriAvailable)
-            root.syncNativeArrangement(true);
+            root.syncNativeArrangement(root.drag ? root.drag.active === true : false, true);
     }
     Component.onCompleted: Qt.callLater(function () {
-        root.syncNativeArrangement(true);
+        root.syncNativeArrangement(false, true);
     })
     Component.onDestruction: {
         // Leaving Dux Zones must hand window arrangement back to niri. Only
@@ -105,15 +114,29 @@ PluginComponent {
             Quickshell.execDetached(Engine.nativeArrangementCommand(false));
     }
 
-    function syncNativeArrangement(force) {
+    // disableNative = true means Dux Zones owns the current drop and niri's
+    // native interactive-move arrangement must be disabled. False restores
+    // native niri behavior for ordinary window dragging. Only one niri action
+    // runs at a time; pointer updates arriving while it is in flight coalesce
+    // into the latest desired state instead of spawning a command per frame.
+    function syncNativeArrangement(disableNative, force) {
         if (!root.niriAvailable) {
             root._nativeArrangementSynced = false;
             return;
         }
-        const disableNative = root.arrangementActive;
+        disableNative = !!disableNative;
+        if (root._nativeArrangementInFlight) {
+            if (force || root._nativeArrangementQueued || root._nativeArrangementDisabled !== disableNative) {
+                root._nativeArrangementQueued = true;
+                root._nativeArrangementQueuedDisable = disableNative;
+                root._nativeArrangementQueuedForce = !!root._nativeArrangementQueuedForce || !!force;
+            }
+            return;
+        }
         if (!force && root._nativeArrangementSynced && root._nativeArrangementDisabled === disableNative)
             return;
         root._nativeArrangementTouched = true;
+        root._nativeArrangementInFlight = true;
         const gen = ++root._nativeArrangementGeneration;
         const id = "duxZones.nativeArrangement." + gen;
         Proc.runCommand(id, Engine.nativeArrangementCommand(disableNative), function (stdout, exitCode) {
@@ -122,16 +145,27 @@ PluginComponent {
             });
             if (gen !== root._nativeArrangementGeneration)
                 return;
+            root._nativeArrangementInFlight = false;
             if (exitCode === 0) {
                 root._nativeArrangementSynced = true;
                 root._nativeArrangementDisabled = disableNative;
                 root._nativeArrangementWarned = false;
-                return;
+            } else {
+                root._nativeArrangementSynced = false;
+                if (!root._nativeArrangementWarned) {
+                    root._nativeArrangementWarned = true;
+                    root.log.warn("niri rejected set-native-window-arrangement; upgrade niri so Dux Zones can own window drops");
+                }
             }
-            root._nativeArrangementSynced = false;
-            if (!root._nativeArrangementWarned) {
-                root._nativeArrangementWarned = true;
-                root.log.warn("niri rejected set-native-window-arrangement; upgrade niri so Dux Zones can own window drops");
+            if (root._nativeArrangementQueued) {
+                const wantDisabled = root._nativeArrangementQueuedDisable;
+                const wantForce = root._nativeArrangementQueuedForce;
+                root._nativeArrangementQueued = false;
+                root._nativeArrangementQueuedDisable = false;
+                root._nativeArrangementQueuedForce = false;
+                root.syncNativeArrangement(wantDisabled, wantForce
+                    || !root._nativeArrangementSynced
+                    || root._nativeArrangementDisabled !== wantDisabled);
             }
         }, 0, 1500, root);
     }
@@ -397,7 +431,9 @@ PluginComponent {
                 name: item.name,
                 zones: item.zones,
                 hovered: index === state.selectorHover,
-                active: item.id === state.activeLayoutId
+                // Only highlight a layout once the pointer is actually inside
+                // Dux Zones' activation region.
+                active: state.active === true && item.id === state.activeLayoutId
             }))
         };
         root.dragStates = next;
@@ -406,6 +442,7 @@ PluginComponent {
     function clearDrag() {
         root.drag = null;
         root.dragStates = {};
+        root.syncNativeArrangement(false, false);
     }
 
     function windowStillExists(windowId) {
@@ -468,6 +505,7 @@ PluginComponent {
             areaH: screen ? screen.height : 0
         });
 
+        const ownsDrop = state.active === true;
         const layouts = state.config.layouts;
         const activeId = state.activeLayoutId;
         const active = layouts.find(item => item.id === activeId) || layouts[0] || null;
@@ -475,10 +513,14 @@ PluginComponent {
         const layout = Engine.layoutById(root.config, activeId) || root.layoutFor(output);
         if (phase === "end") {
             const zone = Engine.endDrag(state);
-            if (zone && Number(payload.window_id) >= 0)
+            // Only hand the drop to Dux Zones when it owned the grab at
+            // release. Outside the activation region niri already handled the
+            // release natively; snapping too would move the window twice.
+            if (ownsDrop && zone && Number(payload.window_id) >= 0)
                 root.requestSnap(payload.window_id, output, layout, zone);
             root.clearDrag();
         } else {
+            root.syncNativeArrangement(ownsDrop, false);
             root.publish(output, state, layout, zones, state.zone);
         }
     }
@@ -492,11 +534,6 @@ PluginComponent {
 
         function onInteractiveMove(payload) {
             root.handleMove(payload);
-        }
-
-        // Niri restarted: its native arrangement flag reset to the default.
-        function onEventStreamConnected() {
-            root.syncNativeArrangement(true);
         }
 
         // WindowClosed has no dedicated signal; the window list is the
@@ -563,6 +600,14 @@ PluginComponent {
 
         function state(): string {
             return JSON.stringify(root.dragStates);
+        }
+
+        function arrangement(): string {
+            return JSON.stringify({
+                active: root.drag ? root.drag.active === true : false,
+                nativeDisabled: root._nativeArrangementDisabled,
+                synced: root._nativeArrangementSynced
+            });
         }
 
         function zoneGap(): string {

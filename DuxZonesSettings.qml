@@ -249,11 +249,11 @@ PluginSettings {
 
         SelectionSetting {
             settingKey: "mode"
-            label: "窗口拖拽排列方式（二选一）"
-            description: "Dux Zones 接管时，会同时停用 niri 原生的窗口拖拽排列，避免两套排列在松手时互相覆盖。选择“niri 原生排列”后会恢复原生拖拽，Dux Zones 只保留 SSD ⊞ 选择器。"
+            label: "窗口拖拽排列方式"
+            description: "拖动窗口时布局条会在屏幕上方出现，但只有鼠标进入布局条（或启用全屏网格时的网格区域）才由 Dux Zones 接管松手并暂时停用 niri 原生排列；鼠标在布局条外时仍是 niri 原生窗口拖拽排列。选择“仅用 ⊞ 选择器”则关闭拖动布局条，保留 SSD 标题栏的 ⊞ 分区选择器。"
             options: [
-                { label: "Dux Zones（停用 niri 原生排列）", value: "selector" },
-                { label: "niri 原生排列（仅保留 ⊞ 选择器）", value: "off" }
+                { label: "Dux Zones（指针进入布局条时接管）", value: "selector" },
+                { label: "仅用 ⊞ 选择器（始终 niri 原生拖拽）", value: "off" }
             ]
             defaultValue: "selector"
         }

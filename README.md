@@ -61,21 +61,27 @@ device sniffing is needed.
 
 ## One window arrangement at a time
 
-Dux Zones and niri's native drag arrangement must never both act on the same
-release. While Dux Zones' drag mode is active (`mode: "selector"`, the
-default), the daemon tells niri
+The layout strip is visible for the whole drag, but Dux Zones only owns the
+drop while the pointer is actually inside the strip (or a visible full-screen
+grid cell when `showGrid` is enabled). Outside that region niri keeps its
+native interactive-move arrangement, so ordinary window dragging works
+exactly like stock niri and does not get captured by the zone overlay.
+
+Entering the strip makes the daemon tell niri
 `set-native-window-arrangement --enabled false`: dragging still follows the
 pointer and emits `InteractiveMove`, but niri's insert hints and edge
-scrolling are off and releasing restores the window to where it was picked up.
-Dux Zones then places it in the selected zone. Releasing outside a zone is a
-pure cancel.
+scrolling are off and releasing inside the strip restores the window to where
+it was picked up. Dux Zones then places it in the selected zone. Moving the
+pointer back out of the strip before release re-enables niri's native
+arrangement; releasing outside the strip never snaps through Dux Zones.
+Leaving the drag, cancelling it, or unloading the plugin also restores niri's
+native arrangement. Releasing inside the strip padding without a zone cancels
+the Dux Zones drop.
 
-Choosing `mode: "off"` (niri native arrangement) turns niri's native drop back
-on and leaves only the SSD `⊞` picker here. Unloading the plugin also restores
-niri's native arrangement; it is re-applied when niri's event stream
-reconnects after a compositor restart. If the running niri predates
-`set-native-window-arrangement`, the plugin logs a warning once and keeps
-working with niri's native drop.
+Choosing `mode: "off"` disables the drag strip entirely, always keeps niri's
+native drag arrangement enabled, and leaves only the SSD `⊞` picker here.
+If the running niri predates `set-native-window-arrangement`, the plugin logs
+a warning once and keeps working with niri's native drop.
 
 A zone on another output is still reachable: after niri restores the window
 to its origin output, the daemon moves it to the drop output's active
