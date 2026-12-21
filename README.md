@@ -1,3 +1,41 @@
+> [!IMPORTANT]
+> **Y900 / 8E (SM8750) fork modifications** — maintained by [KIDult2226](https://github.com/KIDult2226) · part of the [Y900 / TB522FU Linux porting hub](https://github.com/KIDult2226/y900-porting).
+>
+> **通用 / Universal**
+> - Proportional window zones for niri: drag preview follows the active output, only a normal release commits, cancel/window-vanish cleanup, old drag end does not clear a new drag.
+>
+> **Y900 / 8E (SM8750) 专用 / specific**
+> - Y900 3x touch drag and Dux Shell desktop integration; plugin package `dux-plugin-zones-0.0.0.r14.gef1a594a-1-aarch64`.
+>
+> **Branch**: `integration/desktop` · **Release**: [`y900-20261218`](https://github.com/KIDult2226/dux-zones/releases/tag/y900-20261218) · Own Dux plugin repository.
+
+---
+
+## 总览 / Overview
+
+![Y900 Dux Zones 拖动分区条](docs/assets/y900/overview.png)
+
+实机：Lenovo Y900 13"（TB522FU / SM8750）· Arch Linux ARM64 · niri + Dux Shell 2.0 · 3840×2560 @120Hz 3× HiDPI · 插件 `dux-plugin-zones-0.0.0.r14.gef1a594a-1-aarch64`。
+
+### 一眼看懂有什么改变 / At a glance
+
+| 方面 | 上游原版 | Y900 / 本 fork |
+| --- | --- | --- |
+| 拖动分区 | 无 | 拖动窗口时顶部出现布局条，移动手指到 mini 分区即选布局+分区，松手吸附；纯 IPC 驱动，不读 `/dev/input` |
+| 吸附选择器 | 无 | SSD 标题栏吸附按钮打开分区网格（双列/三列/左主栏/右主栏/主栏+堆叠/IDE/四宫格/居中专注…） |
+| 取消清理 | — | 取消拖动、窗口关闭、跨输出自动清理；旧 drag end 不影响新 drag |
+| 浮动/比例 | — | `floatingPolicy=tile|keep-floating`，按布局比例设置列宽/行高，gap 跟随 niri |
+| 配置与适配 | — | 每显示/横竖屏默认布局、自定义布局、overlay 透明度；Y900 3× 触摸拖拽验证 |
+
+### GIF 演示 / Demos
+
+| 功能 | 演示 |
+| --- | --- |
+| 标题栏拖拽 → 布局条 → 分区高亮（拖到“左主栏”第 1 列 67%） | ![Drag to zone overlay](docs/assets/y900/demo-drag-zone.gif) |
+| 分区吸附选择器（实机截图状态） | ![Zone picker](docs/assets/y900/demo-zone-picker.gif) |
+
+---
+
 # Dux Zones
 
 Proportional window zones for [niri](https://github.com/YaLTeR/niri) in
