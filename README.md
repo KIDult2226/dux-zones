@@ -2,12 +2,12 @@
 > **Y900 / 8E (SM8750) fork modifications** — maintained by [KIDult2226](https://github.com/KIDult2226) · part of the [Y900 / TB522FU Linux porting hub](https://github.com/KIDult2226/y900-porting).
 >
 > **通用 / Universal**
-> - Proportional window zones for niri: drag preview follows the active output, only a normal release commits, cancel/window-vanish cleanup, old drag end does not clear a new drag.
+> - Proportional window zones for niri: drag preview follows the active output, only a normal release commits, cancel/window-vanish cleanup, old drag end does not clear a new drag; drag takeover activates only inside the selector strip; layout preview/card widths are output-aware; exclusive with niri native arrangement.
 >
 > **Y900 / 8E (SM8750) 专用 / specific**
-> - Y900 3x touch drag and Dux Shell desktop integration; plugin package `dux-plugin-zones-0.0.0.r14.gef1a594a-1-aarch64`.
+> - Y900 3x touch drag and Dux Shell desktop integration; plugin package `dux-plugin-zones-y900.20261218.r7.g8c16a423-1` (aarch64/x86_64).
 >
-> **Branch**: `integration/desktop` · **Release**: [`y900-20261218`](https://github.com/KIDult2226/dux-zones/releases/tag/y900-20261218) · Own Dux plugin repository.
+> **Branch**: `main` (`8c16a42`) · **Release**: [`desktop-2026.12.23.1`](https://github.com/KIDult2226/desktop-env-forks/releases/tag/desktop-2026.12.23.1) · Own Dux plugin repository.
 
 ---
 
@@ -15,7 +15,7 @@
 
 ![Y900 Dux Zones 拖动分区条](docs/assets/y900/overview.png)
 
-实机：Lenovo Y900 13"（TB522FU / SM8750）· Arch Linux ARM64 · niri + Dux Shell 2.0 · 3840×2560 @120Hz 3× HiDPI · 插件 `dux-plugin-zones-0.0.0.r14.gef1a594a-1-aarch64`。
+实机：Lenovo Y900 13"（TB522FU / SM8750）· Arch Linux ARM64 · niri + Dux Shell 2.2.0 · 3840×2560 @120Hz 3× HiDPI · 插件 `dux-plugin-zones-y900.20261218.r7.g8c16a423-1`。
 
 ### 一眼看懂有什么改变 / At a glance
 
