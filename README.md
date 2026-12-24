@@ -7,7 +7,7 @@
 > **Y900 / 8E (SM8750) 专用 / specific**
 > - Y900 3x touch drag and Dux Shell desktop integration; plugin package `dux-plugin-zones-y900.20261218.r7.g8c16a423-1` (aarch64/x86_64).
 >
-> **Branch**: `main` (`8c16a42`) · **Release**: [`desktop-2026.12.23.1`](https://github.com/KIDult2226/desktop-env-forks/releases/tag/desktop-2026.12.23.1) · Own Dux plugin repository.
+> **Branch**: `main` (`8c16a42`) · **Release**: [`desktop-2026.12.24.1`](https://github.com/KIDult2226/desktop-env-forks/releases/tag/desktop-2026.12.24.1) · Own Dux plugin repository.
 
 ---
 
